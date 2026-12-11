@@ -36,10 +36,11 @@ For DataHub register formula → `references/connectivity.md`
 | 0x18 | 24 | Charger Battery Temperature | S16 | C | 1 | |
 | 0x19 | 25 | Charger Boost Temperature | S16 | C | 1 | |
 | 0x1C | 28 | Battery SOC | U16 | % | 1 | 0-100 |
-| 0x1D-0x1E | 29-30 | Battery Energy Discharged Total | U32 | kWh | /10 | |
+| 0x1D-0x1E | 29-30 | Battery Energy Discharged Total | U32 | kWh | /10 | Swapped word order (0x1D = LSB). Reading only 0x1D as U16 wraps at 6553.5 kWh |
 | 0x1F | 31 | BMS Warning Code | U16 | code | 1 | |
-| 0x20-0x21 | 32-33 | Battery Energy Charged Total | U32 | kWh | /10 | |
-| 0x23 | 35 | Battery State of Health | U16 | % | 1 | |
+| 0x20 | 32 | Battery Energy Discharged Today | U16 | kWh | /10 | |
+| 0x21-0x22 | 33-34 | Battery Energy Charged Total | U32 | kWh | /10 | Swapped word order (0x21 = LSB). Reading only 0x21 as U16 wraps at 6553.5 kWh |
+| 0x23 | 35 | Battery Energy Charged Today | U16 | kWh | /10 | |
 | 0x40-0x41 | 64-65 | Inverter Fault Code | U32 | code | 1 | |
 | 0x42 | 66 | Charger Fault Code | U16 | code | 1 | |
 | 0x43 | 67 | Manager Fault Code | U16 | code | 1 | |

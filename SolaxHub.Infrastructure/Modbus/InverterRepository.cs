@@ -93,17 +93,19 @@ internal sealed class InverterRepository : IInverterRepository
         var bcData = await _client.ReadInputRegistersAsync(InputRegisters.BatteryCapacity, 1, cancellationToken);
         byte batteryCapacity = (byte)BitConverter.ToUInt16([bcData.Span[1], bcData.Span[0]]);
 
-        // Battery output energy total (LSB)
-        var botData = await _client.ReadInputRegistersAsync(InputRegisters.OutputEnergyChargeLsb, 1, cancellationToken);
-        double batteryOutputTotal = Math.Round(BitConverter.ToUInt16([botData.Span[1], botData.Span[0]]) * 0.1, 2);
+        // Battery output (discharge) energy total (2 registers, U32 swapped word order, scaled ×0.1)
+        var botData = await _client.ReadInputRegistersAsync(InputRegisters.OutputEnergyChargeTotal, 2, cancellationToken);
+        uint batteryOutputTotalRaw = BitConverter.ToUInt32([botData.Span[1], botData.Span[0], botData.Span[3], botData.Span[2]]);
+        double batteryOutputTotal = Math.Round(batteryOutputTotalRaw * 0.1, 2);
 
         // Battery output energy today
         var bodData = await _client.ReadInputRegistersAsync(InputRegisters.OutputEnergyChargeToday, 1, cancellationToken);
         double batteryOutputToday = Math.Round(BitConverter.ToUInt16([bodData.Span[1], bodData.Span[0]]) * 0.1, 2);
 
-        // Battery input energy total (LSB)
-        var bitData = await _client.ReadInputRegistersAsync(InputRegisters.InputEnergyChargeLsb, 1, cancellationToken);
-        double batteryInputTotal = Math.Round(BitConverter.ToUInt16([bitData.Span[1], bitData.Span[0]]) * 0.1, 2);
+        // Battery input (charge) energy total (2 registers, U32 swapped word order, scaled ×0.1)
+        var bitData = await _client.ReadInputRegistersAsync(InputRegisters.InputEnergyChargeTotal, 2, cancellationToken);
+        uint batteryInputTotalRaw = BitConverter.ToUInt32([bitData.Span[1], bitData.Span[0], bitData.Span[3], bitData.Span[2]]);
+        double batteryInputTotal = Math.Round(batteryInputTotalRaw * 0.1, 2);
 
         // Battery input energy today
         var bidData = await _client.ReadInputRegistersAsync(InputRegisters.InputEnergyChargeToday, 1, cancellationToken);

@@ -18,10 +18,10 @@ internal static class InputRegisters
     public const ushort BatteryCurrent = 0x0015;
     public const ushort BatPowerCharge1 = 0x0016;
     public const ushort BatteryCapacity = 0x001C;
-    public const ushort OutputEnergyChargeLsb = 0x001D;
+    public const ushort OutputEnergyChargeTotal = 0x001D; // U32, 2 registers (0x1D LSB, 0x1E MSB)
     public const ushort BmsWarning = 0x001F;
     public const ushort OutputEnergyChargeToday = 0x0020;
-    public const ushort InputEnergyChargeLsb = 0x0021;
+    public const ushort InputEnergyChargeTotal = 0x0021;  // U32, 2 registers (0x21 LSB, 0x22 MSB)
     public const ushort InputEnergyChargeToday = 0x0023;
     public const ushort InverterFault = 0x0040;
     public const ushort ChargerFault = 0x0042;

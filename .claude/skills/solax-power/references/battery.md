@@ -12,10 +12,11 @@
 | 0x15 | Battery Current | S16 | A | /10 (Gen3+) or /100 (Gen2) | Positive=charging — see scaling note |
 | 0x18 | Battery Temperature (Charger) | S16 | °C | 1 | |
 | 0x55 | Battery Temperature | U16 | °C | /10 | |
-| 0x23 | Battery State of Health | U16 | % | 1 | |
 | 0x1F | BMS Warning Code | U16 | code | 1 | |
-| 0x1D-0x1E | Battery Energy Discharged Total | U32 | kWh | /10 | |
-| 0x20-0x21 | Battery Energy Charged Total | U32 | kWh | /10 | |
+| 0x1D-0x1E | Battery Energy Discharged Total | U32 | kWh | /10 | Swapped word order (0x1D = LSB); a U16 read of 0x1D alone wraps at 6553.5 kWh |
+| 0x20 | Battery Energy Discharged Today | U16 | kWh | /10 | |
+| 0x21-0x22 | Battery Energy Charged Total | U32 | kWh | /10 | Swapped word order (0x21 = LSB); a U16 read of 0x21 alone wraps at 6553.5 kWh |
+| 0x23 | Battery Energy Charged Today | U16 | kWh | /10 | |
 
 ---
 

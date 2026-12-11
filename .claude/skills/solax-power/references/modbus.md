@@ -21,8 +21,8 @@ Some Solax devices only respond to FC16 even for single-register writes. Gen4+ V
 
 - **Within a 16-bit register:** Big-endian (MSB first) — standard Modbus convention
 - **32-bit values (2 registers):** Most use swapped word order — LSB at lower address, MSB at higher address. Opposite of standard Modbus big-endian.
-- **Standard (non-swapped) 32-bit:** `(msb_reg << 16) | (lsb_reg & 0xFFFF)` — used for energy totals
-- **Swapped 32-bit:** Same decode formula but register pair is (LSB, MSB) — used for VPP registers and some power registers (0x86-0x87, 0x89-0x8A)
+- **Standard (non-swapped) 32-bit:** `(msb_reg << 16) | (lsb_reg & 0xFFFF)` with MSB at the lower address
+- **Swapped 32-bit:** Same decode formula but register pair is (LSB, MSB) — used for VPP registers, power registers (0x46-0x47, 0x86-0x87, 0x89-0x8A) and the Hybrid G4 energy totals (0x1D-0x1E, 0x21-0x22, 0x48-0x49, 0x4A-0x4B, 0x94-0x95). Always read both registers: the LSB alone wraps at 65535 raw
 - **Strings:** ASCII encoded, multiple registers
 
 ---
@@ -74,7 +74,7 @@ Read 1 register. Same byte swap: `BitConverter.ToInt16([byte[1], byte[0]])`
 
 ### U32 / S32 (32-bit, 2 registers)
 - Standard word order: `(high_reg << 16) | (low_reg & 0xFFFF)` — high word at lower address
-- Swapped word order: `(reg[1] << 16) | (reg[0] & 0xFFFF)` — low word at lower address (used by VPP registers)
+- Swapped word order: `(reg[1] << 16) | (reg[0] & 0xFFFF)` — low word at lower address (used by VPP registers and Hybrid G4 energy totals)
 
 ### Packed Time
 `time_value = (minutes * 256) + hours`

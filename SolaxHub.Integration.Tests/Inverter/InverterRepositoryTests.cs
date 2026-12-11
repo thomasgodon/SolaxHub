@@ -192,6 +192,71 @@ public class InverterRepositoryTests
         clientMock.VerifyAll();
     }
 
+    // Battery lifetime totals are U32 (LSB register first), ×0.1 kWh. A single-register U16 read
+    // wrapped at 6553.5 kWh (seen in production: 6525.4 → 3.2 kWh).
+    public static TheoryData<byte[], double> BatteryEnergyTotalCases => new()
+    {
+        { new byte[] { 0xFE, 0xE6, 0x00, 0x00 }, 6525.4 },        // raw 65254 (< 65536): low word only
+        { new byte[] { 0x29, 0x61, 0x00, 0x01 }, 7612.9 },        // raw 0x0001_2961 = 76129 (> 65535)
+        { new byte[] { 0x00, 0x00, 0x80, 0x00 }, 214748364.8 },   // raw 0x8000_0000 = 2^31: must not go negative
+        { new byte[] { 0xFF, 0xFF, 0xFF, 0xFF }, 429496729.5 },   // raw 0xFFFF_FFFF = uint.MaxValue
+    };
+
+    [Theory]
+    [MemberData(nameof(BatteryEnergyTotalCases))]
+    public async Task Given_BatteryOutputEnergyTotal_Registers_Should_Decode_SwappedWord_U32_Scale_0_1(byte[] wireBytes, double expected)
+    {
+        // Arrange
+        var clientMock = CreateClientMock(m =>
+            m.Setup(c => c.ReadInputRegistersAsync(
+                    It.Is<ushort>(a => a == InputRegisters.OutputEnergyChargeTotal), It.Is<ushort>(q => q == 2), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Memory<byte>(wireBytes)));
+
+        var repo = BuildRepository(clientMock);
+
+        // Act
+        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+
+        // Assert
+        snapshot.Battery.OutputTotal.Should().Be(expected);
+        clientMock.VerifyAll();
+    }
+
+    [Theory]
+    [MemberData(nameof(BatteryEnergyTotalCases))]
+    public async Task Given_BatteryInputEnergyTotal_Registers_Should_Decode_SwappedWord_U32_Scale_0_1(byte[] wireBytes, double expected)
+    {
+        // Arrange
+        var clientMock = CreateClientMock(m =>
+            m.Setup(c => c.ReadInputRegistersAsync(
+                    It.Is<ushort>(a => a == InputRegisters.InputEnergyChargeTotal), It.Is<ushort>(q => q == 2), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Memory<byte>(wireBytes)));
+
+        var repo = BuildRepository(clientMock);
+
+        // Act
+        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+
+        // Assert
+        snapshot.Battery.InputTotal.Should().Be(expected);
+        clientMock.VerifyAll();
+    }
+
+    [Fact]
+    public async Task Given_BatteryEnergyTotals_Should_Not_Read_As_Single_Register()
+    {
+        // Guard against regressing to a 1-register (U16) read of either total.
+        var clientMock = CreateClientMock();
+        var repo = BuildRepository(clientMock);
+
+        await repo.ReadSnapshotAsync(CancellationToken.None);
+
+        clientMock.Verify(c => c.ReadInputRegistersAsync(InputRegisters.OutputEnergyChargeTotal, 1, It.IsAny<CancellationToken>()), Times.Never);
+        clientMock.Verify(c => c.ReadInputRegistersAsync(InputRegisters.InputEnergyChargeTotal, 1, It.IsAny<CancellationToken>()), Times.Never);
+        clientMock.Verify(c => c.ReadInputRegistersAsync(InputRegisters.OutputEnergyChargeTotal, 2, It.IsAny<CancellationToken>()), Times.Once);
+        clientMock.Verify(c => c.ReadInputRegistersAsync(InputRegisters.InputEnergyChargeTotal, 2, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Fact]
     public async Task Given_PvPower2_Register_Should_Decode_BigEndian_U16()
     {
