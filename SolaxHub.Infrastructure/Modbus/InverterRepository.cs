@@ -127,11 +127,11 @@ internal sealed class InverterRepository : IInverterRepository
 
         // Lock state
         var lsData = await _client.ReadInputRegistersAsync(InputRegisters.LockState, 1, cancellationToken);
-        var lockState = ((ushort)lsData.ToArray()[1]).ToLockState();
+        var lockState = BitConverter.ToUInt16([lsData.Span[1], lsData.Span[0]]).ToLockState();
 
         // Solar charger use mode
         var umData = await _client.ReadInputRegistersAsync(InputRegisters.SolarChargerUseMode, 1, cancellationToken);
-        var useMode = ((ushort)umData.ToArray()[1]).ToInverterUseMode();
+        var useMode = BitConverter.ToUInt16([umData.Span[1], umData.Span[0]]).ToInverterUseMode();
 
         // Solar energy total (2 registers, U32 swapped word order, scaled ×0.1)
         var setData = await _client.ReadInputRegistersAsync(InputRegisters.SolarEnergyTotal, 2, cancellationToken);
@@ -144,7 +144,7 @@ internal sealed class InverterRepository : IInverterRepository
 
         // Modbus power control mode
         var pcData = await _client.ReadInputRegistersAsync(InputRegisters.ModbusPowerControl, 1, cancellationToken);
-        var powerControlMode = (PowerControlMode)pcData.ToArray()[1];
+        var powerControlMode = (PowerControlMode)BitConverter.ToUInt16([pcData.Span[1], pcData.Span[0]]);
 
         // Battery temperature (U16, scaled ×0.1)
         var btData = await _client.ReadInputRegistersAsync(InputRegisters.BatteryTemperature, 1, cancellationToken);
