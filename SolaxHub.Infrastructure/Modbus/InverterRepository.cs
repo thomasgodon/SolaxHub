@@ -24,29 +24,29 @@ internal sealed class InverterRepository : IInverterRepository
         var rcData = await _client.ReadHoldingRegistersAsync(InputRegisters.RegistrationCodeLan, 5, cancellationToken);
         string registrationCode = Encoding.ASCII.GetString(rcData.ToArray());
 
-        // Grid voltage (InverterVoltage)
+        // Grid voltage (InverterVoltage) — U16 big-endian, register in 0.1 V; domain value in whole volts
         var gvData = await _client.ReadInputRegistersAsync(InputRegisters.GridVoltage, 1, cancellationToken);
-        ushort inverterVoltage = gvData.ToArray()[0];
+        ushort inverterVoltage = (ushort)Math.Round(BitConverter.ToUInt16([gvData.Span[1], gvData.Span[0]]) / 10.0);
 
         // Grid power (InverterPower)
         var gpData = await _client.ReadInputRegistersAsync(InputRegisters.GridPower, 1, cancellationToken);
         int inverterPower = BitConverter.ToInt16([gpData.Span[1], gpData.Span[0]]);
 
-        // PV voltage 1
+        // PV voltage 1 (U16 big-endian, 0.1 V units)
         var pvv1Data = await _client.ReadInputRegistersAsync(InputRegisters.PvVoltage1, 1, cancellationToken);
-        ushort pvVoltage1 = pvv1Data.ToArray()[0];
+        ushort pvVoltage1 = BitConverter.ToUInt16([pvv1Data.Span[1], pvv1Data.Span[0]]);
 
-        // PV current 1
+        // PV current 1 (U16 big-endian, 0.1 A units)
         var pvc1Data = await _client.ReadInputRegistersAsync(InputRegisters.PvCurrent1, 1, cancellationToken);
-        ushort pvCurrent1 = pvc1Data.ToArray()[0];
+        ushort pvCurrent1 = BitConverter.ToUInt16([pvc1Data.Span[1], pvc1Data.Span[0]]);
 
-        // PV voltage 2
+        // PV voltage 2 (U16 big-endian, 0.1 V units)
         var pvv2Data = await _client.ReadInputRegistersAsync(InputRegisters.PvVoltage2, 1, cancellationToken);
-        ushort pvVoltage2 = pvv2Data.ToArray()[0];
+        ushort pvVoltage2 = BitConverter.ToUInt16([pvv2Data.Span[1], pvv2Data.Span[0]]);
 
-        // PV current 2
+        // PV current 2 (U16 big-endian, 0.1 A units)
         var pvc2Data = await _client.ReadInputRegistersAsync(InputRegisters.PvCurrent2, 1, cancellationToken);
-        ushort pvCurrent2 = pvc2Data.ToArray()[0];
+        ushort pvCurrent2 = BitConverter.ToUInt16([pvc2Data.Span[1], pvc2Data.Span[0]]);
 
         // Grid current (phase R / single phase)
         var gcData = await _client.ReadInputRegistersAsync(InputRegisters.GridCurrent, 1, cancellationToken);

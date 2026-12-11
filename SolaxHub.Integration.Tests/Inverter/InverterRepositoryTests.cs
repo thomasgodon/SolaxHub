@@ -67,6 +67,60 @@ public class InverterRepositoryTests
     }
 
     [Theory]
+    [InlineData(0x08, 0xFC, 230)]   // raw 2300 (0.1 V) → 230 V
+    [InlineData(0x09, 0x20, 234)]   // raw 2336 → 233.6 → 234 V
+    public async Task Given_GridVoltage_Register_Should_Decode_U16_In_Whole_Volts(byte hi, byte lo, int expected)
+    {
+        // Arrange
+        var clientMock = CreateClientMock(m =>
+            m.Setup(c => c.ReadInputRegistersAsync(
+                    It.Is<ushort>(a => a == InputRegisters.GridVoltage), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Memory<byte>([hi, lo])));
+
+        var repo = BuildRepository(clientMock);
+
+        // Act
+        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+
+        // Assert
+        snapshot.InverterVoltage.Should().Be((ushort)expected);
+        clientMock.VerifyAll();
+    }
+
+    [Fact]
+    public async Task Given_Pv_Voltage_And_Current_Registers_Should_Decode_Full_U16()
+    {
+        // Arrange — values above 255 prove both bytes are used
+        var clientMock = CreateClientMock(m =>
+        {
+            m.Setup(c => c.ReadInputRegistersAsync(
+                    It.Is<ushort>(a => a == InputRegisters.PvVoltage1), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Memory<byte>([0x0E, 0x10]));   // 3600 → 360.0 V
+            m.Setup(c => c.ReadInputRegistersAsync(
+                    It.Is<ushort>(a => a == InputRegisters.PvCurrent1), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Memory<byte>([0x00, 0x7B]));   // 123 → 12.3 A
+            m.Setup(c => c.ReadInputRegistersAsync(
+                    It.Is<ushort>(a => a == InputRegisters.PvVoltage2), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Memory<byte>([0x0C, 0x80]));   // 3200 → 320.0 V
+            m.Setup(c => c.ReadInputRegistersAsync(
+                    It.Is<ushort>(a => a == InputRegisters.PvCurrent2), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Memory<byte>([0x01, 0x2C]));   // 300 → 30.0 A
+        });
+
+        var repo = BuildRepository(clientMock);
+
+        // Act
+        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+
+        // Assert
+        snapshot.Solar.Voltage1.Should().Be(3600);
+        snapshot.Solar.Current1.Should().Be(123);
+        snapshot.Solar.Voltage2.Should().Be(3200);
+        snapshot.Solar.Current2.Should().Be(300);
+        clientMock.VerifyAll();
+    }
+
+    [Theory]
     [InlineData(0, InverterStatus.WaitMode)]
     [InlineData(1, InverterStatus.CheckMode)]
     [InlineData(2, InverterStatus.NormalMode)]
