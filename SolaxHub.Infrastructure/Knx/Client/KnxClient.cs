@@ -49,12 +49,20 @@ internal class KnxClient : IKnxClient
                     continue;
                 }
 
+                byte[] sent = knxValue.Value;
                 using var writeCts = new CancellationTokenSource();
-                await Task.WhenAny(
-                    _bus.WriteGroupValueAsync(knxValue.Address,
-                        new GroupValue(knxValue.Value.Reverse().ToArray()), MessagePriority.Low, writeCts.Token),
-                    Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken));
+                var writeTask = _bus.WriteGroupValueAsync(knxValue.Address,
+                    new GroupValue(sent.Reverse().ToArray()), MessagePriority.Low, writeCts.Token);
+                var finished = await Task.WhenAny(writeTask, Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken));
                 await writeCts.CancelAsync();
+
+                // Retry only on a definite failure (fault or negative confirmation). A write still
+                // pending after 100 ms is treated as sent, as before, so a slow bus is not flooded.
+                bool failed = finished == writeTask && (!writeTask.IsCompletedSuccessfully || !await writeTask);
+                if (failed)
+                    _logger.LogWarning("Write to {address} failed; will retry on next poll", knxValue.Address);
+                else
+                    knxValue.DeliveredValue = sent;
             }
         }
     }

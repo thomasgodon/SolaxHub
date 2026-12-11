@@ -32,7 +32,7 @@ Enable KNX and fill in your tunnel connection details:
 
 ### Read group addresses
 
-SolaxHub writes these values to the KNX bus every poll cycle (only when the value has changed).
+SolaxHub writes these values to the KNX bus every poll cycle (only when the value has changed). A value that could not be written — e.g. because the bus was not connected yet at startup, or the write failed — is retried on the next poll until it is delivered.
 
 | Key | Description | DPT | Encoding |
 |-----|-------------|-----|----------|

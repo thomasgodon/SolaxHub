@@ -37,7 +37,8 @@ internal class KnxValueBufferService : IKnxValueBufferService
         if (_capabilityKnxValueMapping.TryGetValue(capability, out KnxValue? knxValue) is false)
             return null;
 
-        if (knxValue.Value is not null && knxValue.Value.SequenceEqual(value))
+        // Skip only when this exact value already reached the bus; an undelivered value is retried.
+        if (knxValue.DeliveredValue is not null && knxValue.DeliveredValue.SequenceEqual(value))
             return null;
 
         _capabilityKnxValueMapping[capability].Value = value;
