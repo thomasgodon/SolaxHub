@@ -50,6 +50,7 @@
 |---|---|---|---|
 | Ethernet | External adapter | Built-in | External adapter or dongle |
 | Battery current scale | /100 (0.01A) | /10 (0.1A) | /10 (0.1A) |
+| Battery voltage scale | /100 (0.01V) | /10 (0.1V) | /10 (0.1V) |
 | VPP remote control | Not documented | Limited | Full modes 1-9 (+ 11-12 in newer firmware) |
 | VPP legacy block | — | 0x7C (modes 0-7) | 0x7C + 0xA0 (all modes) |
 | Peak shaving | No | No | Yes (0xEE-0xF3) |

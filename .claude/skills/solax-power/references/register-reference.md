@@ -29,7 +29,7 @@ For DataHub register formula → `references/connectivity.md`
 | 0x09 | 9 | Run Mode | U16 | enum | 1 | See use-modes.md Run Mode table |
 | 0x0A | 10 | PV1 Power (DC1) | U16 | W | 1 | |
 | 0x0B | 11 | PV2 Power (DC2) | U16 | W | 1 | |
-| 0x14 | 20 | Battery Voltage | S16 | V | /100 | |
+| 0x14 | 20 | Battery Voltage | S16 | V | /10 (Gen3+); /100 (Gen2) | |
 | 0x15 | 21 | Battery Current | S16 | A | /10 (Gen3+), /100 (Gen2) | Positive=charging |
 | 0x16 | 22 | Battery Power | S16 | W | 1 | Positive=charging, Negative=discharging |
 | 0x17 | 23 | Charger Board Temperature | S16 | C | 1 | |
@@ -175,7 +175,8 @@ For full VPP mode descriptions and parameter semantics → `references/vpp.md`
 | Measurement | Scale | Example |
 |---|---|---|
 | Voltage (grid, PV) | /10 | Raw 2301 = 230.1V |
-| Voltage (battery) | /100 | Raw 5120 = 51.20V |
+| Voltage (battery Gen2 LV) | /100 | Raw 5120 = 51.20V |
+| Voltage (battery Gen3+/HV) | /10 | Raw 1108 = 110.8V (verified on X1 Hybrid G4 + T-BAT HV 5.8) |
 | Current (grid, PV) | /10 | Raw 45 = 4.5A |
 | Current (battery Gen2) | /100 | Raw 100 = 1.00A |
 | Current (battery Gen3+) | /10 | Raw 100 = 10.0A |

@@ -85,7 +85,7 @@ internal sealed class InverterDataRefreshedDashboardHandler : INotificationHandl
                 InputToday = inverter.Battery.InputToday,
                 OutputTotal = inverter.Battery.OutputTotal,
                 InputTotal = inverter.Battery.InputTotal,
-                Voltage = inverter.Battery.Voltage / 100.0,
+                Voltage = inverter.Battery.Voltage / 10.0,
                 Current = inverter.Battery.Current / 10.0,
                 Temperature = inverter.Battery.Temperature / 10.0
             },

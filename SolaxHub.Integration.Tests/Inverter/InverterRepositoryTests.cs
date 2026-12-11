@@ -329,9 +329,9 @@ public class InverterRepositoryTests
     }
 
     [Fact]
-    public async Task Given_BatteryVoltage_Register_Should_Decode_S16_Scale_0_01()
+    public async Task Given_BatteryVoltage_Register_Should_Decode_S16_Raw()
     {
-        // raw 0x1400 = 5120 → /100 = 51.20 V (handler scales; repo stores raw 0.01V units)
+        // raw 0x1400 = 5120 → /10 = 512.0 V on Gen4 (handler scales; repo stores raw 0.1V units)
         var clientMock = CreateClientMock(m =>
             m.Setup(c => c.ReadInputRegistersAsync(
                     It.Is<ushort>(a => a == InputRegisters.BatteryVoltage), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))

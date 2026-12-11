@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|
 | 0x1C | Battery SOC | U16 | % | 1 | 0% may be communication error — verify with voltage |
 | 0x16 | Battery Power | S16 | W | 1 | Positive=charging, negative=discharging |
-| 0x14 | Battery Voltage | S16 | V | /100 | |
+| 0x14 | Battery Voltage | S16 | V | /10 (Gen3+); /100 (Gen2) | Verified /10 on X1 Hybrid G4 (raw 1108 = 110.8 V) |
 | 0x15 | Battery Current | S16 | A | /10 (Gen3+) or /100 (Gen2) | Positive=charging — see scaling note |
 | 0x18 | Battery Temperature (Charger) | S16 | °C | 1 | |
 | 0x55 | Battery Temperature | U16 | °C | /10 | |
