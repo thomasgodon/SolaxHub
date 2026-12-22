@@ -195,10 +195,10 @@ public class MqttStatePublishingTests
     }
 
     [Fact]
-    public async Task Given_A_Reconnect_Then_Status_Availability_And_State_Are_Published_Again()
+    public async Task Given_Discovery_Disabled_And_A_Reconnect_Then_Status_Availability_And_State_Are_Published_Again()
     {
-        // Arrange
-        var harness = new MqttWorkerHarness();
+        // Arrange — without discovery, state and availability are still published
+        var harness = new MqttWorkerHarness(o => o.DiscoveryEnabled = false);
         await harness.PollAndRunAsync(TestStates.WithJson("{\"a\":1}"));
         harness.Published.Clear();
 

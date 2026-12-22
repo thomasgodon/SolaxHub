@@ -1,7 +1,10 @@
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
+using SolaxHub.Application.Common;
+using SolaxHub.Application.Inverter.Options;
 using SolaxHub.Infrastructure.Mqtt.Client;
+using SolaxHub.Infrastructure.Mqtt.Discovery;
 using SolaxHub.Infrastructure.Mqtt.Options;
 using SolaxHub.Infrastructure.Mqtt.Services;
 using SolaxHub.Infrastructure.Mqtt.Workers;
@@ -20,10 +23,11 @@ internal sealed class MqttWorkerHarness
 
     private bool _connected;
 
-    public MqttWorkerHarness(Action<MqttOptions>? configure = null)
+    public MqttWorkerHarness(Action<MqttOptions>? configure = null, Action<InverterOptions>? configureInverter = null)
     {
         Options = new MqttOptions { Enabled = true, Host = "broker.example.lan" };
         configure?.Invoke(Options);
+        configureInverter?.Invoke(InverterOptions);
 
         Client.SetupGet(c => c.IsConnected).Returns(() => _connected);
         Client.Setup(c => c.ConnectAsync(It.IsAny<MqttConnectionSettings>(), It.IsAny<CancellationToken>()))
@@ -58,9 +62,22 @@ internal sealed class MqttWorkerHarness
                 return Task.CompletedTask;
             });
 
+        var options = Microsoft.Extensions.Options.Options.Create(Options);
         Monitor = new MqttSourceMonitor(Time);
-        Worker = new MqttWorker(Client.Object, Outbox, Monitor, Microsoft.Extensions.Options.Options.Create(Options), Time, Logger);
+        var discoveryBuilder = new MqttDiscoveryBuilder(
+            options, Microsoft.Extensions.Options.Options.Create(InverterOptions), new HubVersion(Version));
+        Worker = new MqttWorker(Client.Object, Outbox, Monitor, discoveryBuilder, options, Time, Logger)
+        {
+            BirthDelay = () => BirthDelay
+        };
     }
+
+    public const string Version = "1.2.3";
+
+    /// <summary>The (normally random) wait between Home Assistant's birth message and discovery.</summary>
+    public static readonly TimeSpan BirthDelay = TimeSpan.FromSeconds(3);
+
+    public InverterOptions InverterOptions { get; } = new();
 
     public MqttSourceMonitor Monitor { get; }
 
@@ -108,6 +125,10 @@ internal sealed class MqttWorkerHarness
     public void DropConnection() => _connected = false;
 
     public IEnumerable<PublishedMessage> PublishedTo(string topic) => Published.Where(m => m.Topic == topic);
+
+    /// <summary>A message arrives on a subscribed topic.</summary>
+    public Task ReceiveAsync(string topic, string payload, bool retained = false)
+        => MessageHandler!(new MqttReceivedMessage(topic, payload, retained));
 
     internal sealed record PublishedMessage(string Topic, string Payload, MqttQos Qos, bool Retain);
 }

@@ -163,6 +163,17 @@ The state is published when it differs from the last one sent, at most once per 
 
 State JSON: keys in `snake_case`; numbers as JSON numbers in W, kWh, V, A, Hz, VA, °C and %; a value the hub does not know is `null`, never `0`. An enumeration is published twice: as text in `<name>` (for example `"self_use"`) and as the inverter's register value in `<name>_code`.
 
+### Home Assistant discovery
+
+With `DiscoveryEnabled` (the default) Home Assistant creates one device, "Solax inverter", with all its entities by itself: no entity, unit or class needs customising, and the energy dashboard accepts the energy sensors as they are.
+
+- One device-based discovery message on `<DiscoveryPrefix>/device/<TopicPrefix>_inverter/config` (QoS 1, not retained).
+- It is sent after connecting, once the first reading from the inverter is in (serial and model are known only then), and again 1 to 5 s after Home Assistant announces itself on `<DiscoveryPrefix>/status`. After every discovery message the hub publishes status, availability and state again.
+- The device id is `<TopicPrefix>_inverter` and every `unique_id` is `<TopicPrefix>_inverter_<key>`. They contain no serial number, so replacing the inverter keeps the entities. Two inverters: run two instances with two prefixes.
+- The hub sets no entity ids; Home Assistant derives them from the device and entity names, and you are free to rename them.
+- Only values the installation has are announced (`InverterOptions`, and the model read from the serial number). On a model the hub does not recognise, the measurements are announced but no controls.
+- The main entities are enabled; the rest are disabled by default and can be enabled in Home Assistant.
+
 ### Connection
 
 - The hub connects with a clean session and publishes `<TopicPrefix>/status` = `online` (QoS 1, retained). The same topic carries `offline` as the last will, and the hub publishes `offline` itself on a clean shutdown.
