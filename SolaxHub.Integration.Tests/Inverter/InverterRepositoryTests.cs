@@ -212,6 +212,32 @@ public class InverterRepositoryTests
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task Given_A_Use_Mode_Code_Should_Write_That_Very_Value_To_The_Use_Mode_Register(ushort code)
+    {
+        // Arrange
+        var clientMock = new Mock<ISolaxModbusClient>();
+        clientMock.Setup(c => c.WriteSingleRegisterAsync(
+                WriteRegisters.SolarChargerUseMode,
+                It.Is<byte[]>(b => BitConverter.ToUInt16(b) == code),
+                It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var repo = BuildRepository(clientMock);
+
+        // Act
+        await repo.SetUseModeCodeAsync(code, CancellationToken.None);
+
+        // Assert — one write, the register value unchanged (no renumbering through the enum)
+        clientMock.VerifyAll();
+        clientMock.Verify(c => c.WriteSingleRegisterAsync(
+            It.IsAny<ushort>(), It.IsAny<byte[]>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
     [InlineData(new byte[] { 0x00, 0x19 }, 2.5)]   // raw 25 → 2.5 kWh
     [InlineData(new byte[] { 0x01, 0x2C }, 30.0)]  // raw 300 → 30.0 kWh (old code would return 0.1)
     public async Task Given_SolarEnergyToday_Register_Should_Decode_BigEndian_U16_Scale_0_1(byte[] wireBytes, double expected)

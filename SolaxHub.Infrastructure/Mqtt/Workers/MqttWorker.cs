@@ -3,6 +3,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SolaxHub.Infrastructure.Mqtt.Client;
+using SolaxHub.Infrastructure.Mqtt.Commands;
 using SolaxHub.Infrastructure.Mqtt.Discovery;
 using SolaxHub.Infrastructure.Mqtt.Options;
 using SolaxHub.Infrastructure.Mqtt.Services;
@@ -33,6 +34,7 @@ internal sealed class MqttWorker : BackgroundService
     private readonly IMqttOutbox _outbox;
     private readonly MqttSourceMonitor _sourceMonitor;
     private readonly MqttDiscoveryBuilder _discoveryBuilder;
+    private readonly MqttCommandHandler _commandHandler;
     private readonly MqttOptions _options;
     private readonly MqttTopics _topics;
     private readonly TimeProvider _timeProvider;
@@ -65,6 +67,7 @@ internal sealed class MqttWorker : BackgroundService
         IMqttOutbox outbox,
         MqttSourceMonitor sourceMonitor,
         MqttDiscoveryBuilder discoveryBuilder,
+        MqttCommandHandler commandHandler,
         IOptions<MqttOptions> options,
         TimeProvider timeProvider,
         ILogger<MqttWorker> logger)
@@ -73,6 +76,7 @@ internal sealed class MqttWorker : BackgroundService
         _outbox = outbox;
         _sourceMonitor = sourceMonitor;
         _discoveryBuilder = discoveryBuilder;
+        _commandHandler = commandHandler;
         _options = options.Value;
         _topics = new MqttTopics(_options);
         _timeProvider = timeProvider;
@@ -133,6 +137,11 @@ internal sealed class MqttWorker : BackgroundService
             // Home Assistant (re)started and says so: announce the device again, a little later.
             if (message.Payload == MqttTopics.Online)
                 RequestDiscovery(BirthDelay());
+        }
+        else if (message.Topic.StartsWith(_topics.CommandPrefix, StringComparison.Ordinal))
+        {
+            // Validates and queues; the Modbus write happens later, on the poll thread.
+            _commandHandler.Handle(message);
         }
 
         return Task.CompletedTask;
@@ -208,9 +217,12 @@ internal sealed class MqttWorker : BackgroundService
         _publishedOnline = null;
         _publishPolicy.Reset();
 
+        // Clean session: subscriptions do not survive, so subscribe after every connect. For the
+        // same reason a command sent while the hub was away is not delivered later.
+        await _client.SubscribeAsync(_topics.CommandFilter, MqttQos.AtLeastOnce, cancellationToken);
+
         if (_options.DiscoveryEnabled)
         {
-            // Clean session: subscriptions do not survive, so subscribe after every connect.
             await _client.SubscribeAsync(_topics.DiscoveryStatus, MqttQos.AtLeastOnce, cancellationToken);
             RequestDiscovery(TimeSpan.Zero);
         }

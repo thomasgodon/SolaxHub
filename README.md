@@ -158,10 +158,26 @@ Section `InverterOptions` tells the hub what it cannot read from the inverter, s
 | `<TopicPrefix>/status` | the hub: `online` / `offline`; `offline` is also the last will | 1 | yes |
 | `<TopicPrefix>/inverter/availability` | `online` while the inverter delivers data, `offline` when 10 s pass without a successful poll | 1 | yes |
 | `<TopicPrefix>/inverter/state` | one flat JSON object with every value | 0 | yes |
+| `<TopicPrefix>/inverter/set/<key>` | a command for the inverter (the hub subscribes) | 1 | no |
 
 The state is published when it differs from the last one sent, at most once per `MinPublishInterval` and at least once per `HeartbeatInterval`. The power values change on almost every poll, so expect about one message per second. Nothing is published to the state topic before the first successful poll or while the inverter is offline.
 
 State JSON: keys in `snake_case`; numbers as JSON numbers in W, kWh, V, A, Hz, VA, °C and %; a value the hub does not know is `null`, never `0`. An enumeration is published twice: as text in `<name>` (for example `"self_use"`) and as the inverter's register value in `<name>_code`.
+
+### Commands
+
+Publish to `<TopicPrefix>/inverter/set/<key>` (QoS 1, **not retained**; a retained command is ignored).
+
+| Key | Payload | What the hub does |
+|---|---|---|
+| `power_control_mode` | `disabled`, `power_control`, `push_power_zero`, `self_consume_charge_discharge`, `self_consume_charge_only` | one write to the inverter per message, with the last target (0 W when none was sent yet) |
+| `power_control_power_target` | a number in W, `-PowerControlMaxPower` to `+PowerControlMaxPower`, rounded to whole watts | one write per message, with the last mode. Before any mode was sent since the hub started, the target is only remembered and goes out with the next mode command |
+| `use_mode` | `self_use`, `feed_in_priority`, `backup`, `manual` | written only when it differs from the mode the inverter reports |
+
+- **The hub never repeats a command by itself.** The inverter leaves remote control on its own when it hears nothing for a while, so whoever controls it has to repeat the mode (or the target) for as long as the mode must stay on. Every message, also an identical one, is one write. When the controller stops, remote control ends: that is the safety.
+- The use mode is stored in the inverter's EEPROM, which wears out. A repeated `use_mode` costs nothing: nothing is written while the inverter already reports that mode, and the same mode is not written twice while the reported mode has not changed.
+- A command is rejected, and logged as a warning, when the payload is not one of the values above, while the inverter is offline (it is not kept for later), and on an inverter model the hub does not recognise.
+- A command is carried out after the next poll; `power_control_power_target` and `use_mode` in the state topic show the result one or two polls later.
 
 ### Home Assistant discovery
 

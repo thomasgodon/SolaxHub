@@ -1,9 +1,13 @@
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using MediatR;
 using Moq;
 using SolaxHub.Application.Common;
 using SolaxHub.Application.Inverter.Options;
+using SolaxHub.Application.PowerControl;
+using SolaxHub.Infrastructure;
 using SolaxHub.Infrastructure.Mqtt.Client;
+using SolaxHub.Infrastructure.Mqtt.Commands;
 using SolaxHub.Infrastructure.Mqtt.Discovery;
 using SolaxHub.Infrastructure.Mqtt.Options;
 using SolaxHub.Infrastructure.Mqtt.Services;
@@ -66,11 +70,22 @@ internal sealed class MqttWorkerHarness
         Monitor = new MqttSourceMonitor(Time);
         var discoveryBuilder = new MqttDiscoveryBuilder(
             options, Microsoft.Extensions.Options.Options.Create(InverterOptions), new HubVersion(Version));
-        Worker = new MqttWorker(Client.Object, Outbox, Monitor, discoveryBuilder, options, Time, Logger)
+        var commandHandler = new MqttCommandHandler(
+            options, Microsoft.Extensions.Options.Options.Create(InverterOptions), Monitor, PowerControlState.Object,
+            CommandQueue, Sender.Object, new TestLogger<MqttCommandHandler>());
+        Worker = new MqttWorker(Client.Object, Outbox, Monitor, discoveryBuilder, commandHandler, options, Time, Logger)
         {
             BirthDelay = () => BirthDelay
         };
     }
+
+    /// <summary>The real command queue: what a command leaves here runs later, on the poll thread.</summary>
+    public InverterCommandQueue CommandQueue { get; } = new();
+
+    /// <summary>Stands for the application layer; called only when a queued command is run.</summary>
+    public Mock<ISender> Sender { get; } = new();
+
+    public Mock<IPowerControlStateService> PowerControlState { get; } = new();
 
     public const string Version = "1.2.3";
 

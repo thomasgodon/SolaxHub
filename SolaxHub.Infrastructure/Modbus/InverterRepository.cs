@@ -230,6 +230,13 @@ internal sealed class InverterRepository : IInverterRepository
             BitConverter.GetBytes((ushort)mode), cancellationToken);
     }
 
+    public async Task SetUseModeCodeAsync(ushort code, CancellationToken cancellationToken)
+    {
+        // The register value as it is: what is written here is what SolarChargerUseMode reads back.
+        await _client.WriteSingleRegisterAsync(WriteRegisters.SolarChargerUseMode,
+            BitConverter.GetBytes(code), cancellationToken);
+    }
+
     public async Task SetPowerControlAsync(PowerControlMode mode, int chargeDischargePower, CancellationToken cancellationToken)
     {
         var registers = BuildRegisterBlock(mode, chargeDischargePower);
