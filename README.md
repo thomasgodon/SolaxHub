@@ -1,6 +1,6 @@
 # SolaxHub
 
-SolaxHub is a .NET Worker Service that bridges a **Solax solar inverter** (via Modbus TCP) to **KNX** home automation, **Azure IoT Hub**, and **UDP**. It polls the inverter on a configurable interval, publishes the data to all enabled integrations, and accepts power-control commands from KNX or the console. It can also serve a **built-in live web dashboard** showing all values in real time.
+SolaxHub is a .NET Worker Service that bridges a **Solax solar inverter** (via Modbus TCP) to **MQTT** (with Home Assistant discovery), **KNX** home automation and **UDP**. It polls the inverter on a configurable interval, publishes the data to all enabled outputs, and accepts commands from MQTT, KNX or the console. It can also serve a **built-in live web dashboard** showing all values in real time. Every output is optional and off until it is enabled.
 
 ## Configuration
 
@@ -17,7 +17,7 @@ All settings live in `appsettings.json`.
 }
 ```
 
-Only the Modbus section is required. Every output (KNX, UDP, dashboard) is optional: leave its whole section out when you do not use it. An output that fails (a host that does not resolve, a bus that is down) is logged and never stops the other outputs or the poll cycle.
+Only the Modbus section is required. Every output (MQTT, KNX, UDP, dashboard) is optional: leave its whole section out when you do not use it. An output that fails (a host that does not resolve, a bus that is down) is logged and never stops the other outputs or the poll cycle.
 
 ## KNX Integration
 
@@ -40,7 +40,7 @@ SolaxHub writes these values to the KNX bus every poll cycle (only when the valu
 |-----|-------------|-----|----------|
 | `HouseLoad` | House power consumption | 14.056 | 4-byte IEEE 754 float, W |
 | `InverterPower` | Inverter AC output power | 14.056 | 4-byte IEEE 754 float, W |
-| `BatteryPower` | Battery power (positive = discharge) | 14.056 | 4-byte IEEE 754 float, W |
+| `BatteryPower` | Battery power, the inverter's own sign (positive = charging, negative = discharging) | 14.056 | 4-byte IEEE 754 float, W |
 | `BatteryCapacity` | State of charge | 5.001 | 1-byte scaled: `value × 2.55` → 0–255 |
 | `InverterUseMode` | Current use mode | 5.010 | 1-byte raw enum (see table below) |
 | `PvPower1` | Solar string 1 power | 14.056 | 4-byte IEEE 754 float, W |
@@ -92,6 +92,8 @@ SolaxHub listens for KNX `ValueWrite` telegrams on these addresses and sends the
 | `2` | Back Up |
 | `3` | Feed In Priority |
 
+Known limitation on Gen4 inverters (X1/X3-Hybrid-G4): this table is how the hub numbers the mode it **reads**. A value that is **written** goes to the inverter as it is, and the inverter's own numbering is 0 self use, 1 feed-in priority, 2 backup, 3 manual. So writing `3` sets manual and writing `1` sets feed-in priority. The MQTT `use_mode` reads and writes the same values and does not have this problem.
+
 ### Power control behaviour
 
 **VPP power control (`PowerControlMode` + `PowerControlPowerTarget`)**
@@ -101,8 +103,10 @@ Direct VPP (Virtual Power Plant) control via Solax register block (0x7C–0x88).
 Flow:
 1. Write a mode number (`1`–`12`) to `PowerControlMode` to arm the controller.
 2. Write the desired watt target (float) to `PowerControlPowerTarget` — stored in `IPowerControlStateService`.
-3. SolaxHub **automatically re-sends** the command every poll cycle. No client-side loop needed.
-4. Write `0` to `PowerControlMode` to disable — SolaxHub sends a Disabled command immediately and stops re-sending.
+3. Each value received is sent to the inverter **once**, after the next poll. SolaxHub does not repeat it.
+4. Write `0` to `PowerControlMode` to disable — SolaxHub sends a Disabled command.
+
+The inverter leaves remote control by itself when it hears nothing for a while (the hub writes each command with a 60 s execution time and a 90 s watchdog), and goes back to its use mode. Holding a mode therefore needs a controller that keeps repeating it. **That does not work over KNX:** a telegram with the same value as the previous one on the same group address is dropped by the hub, so a repeated mode never reaches the inverter. To hold a mode, use MQTT (see "Keeping remote control on" below).
 
 Mode determines the meaning of the watt target:
 
@@ -121,7 +125,28 @@ Additional modes (4, 8, 9, 11) will be supported in future updates.
 
 ## MQTT and Home Assistant
 
-SolaxHub can connect to an MQTT broker. MQTT is off by default.
+SolaxHub can connect to an MQTT broker: it publishes every inverter value in one JSON message, announces itself to Home Assistant, and accepts commands. MQTT is off by default.
+
+- **Home Assistant:** the hub uses device-based MQTT discovery. Use Home Assistant 2024.12 or newer. (Not confirmed against Home Assistant's release notes: the feature arrived in 2024.11 or 2024.12.) Any other MQTT client can use the topics below without discovery.
+- **Public interface:** the topics, the JSON keys, the option values and the unique ids are what automations and dashboards are built on. They only change with a new major version of the hub. New keys can be added at any time.
+- **Development and test instances must use their own `TopicPrefix`** (for example `solaxhub_dev`). An instance with the default prefix on the same broker writes its values into the real entities and takes over the real device.
+
+### Getting started
+
+Two layouts, each with a compose file. Fill in the inverter host, the broker and the password; the rest can stay.
+
+| Layout | File | Connection |
+|---|---|---|
+| The broker runs on the same machine as the hub | [`compose.local-broker.example.yaml`](compose.local-broker.example.yaml) | no TLS; the traffic never leaves the machine |
+| The broker runs elsewhere | [`compose.remote-broker.example.yaml`](compose.remote-broker.example.yaml) | TLS (`UseTls`), for example to a broker behind a TLS-terminating reverse proxy |
+
+- **The password** comes from the environment or an `.env` file (`SOLAXHUB_MQTT_PASSWORD=...`), never from a file in version control. The hub never logs it.
+- **TLS:** the broker's certificate is always checked, including the host name. A certificate from a public CA needs nothing more.
+- **`CaCertificatePath`:** for a broker with a certificate from your own CA (a self-signed broker). Mount the CA certificate into the container and set the path. The check stays on.
+- **`AllowUntrustedCertificates`:** the last resort. The connection is still encrypted, but nothing proves that the other side is your broker, so the password can be given to anyone who sits in between. The hub logs a warning at every start while it is on.
+- **The plain-password warning:** logged once at start when a password is sent without TLS to a host that is not the hub's own machine. Anyone on that network path can read the password, and with it send commands to the inverter. Use TLS, or put the broker on the same machine.
+- **Topic permissions:** without them, every client of the broker can send commands to the inverter. [`mosquitto.acl.example`](mosquitto.acl.example) gives the hub and the controller exactly what they need.
+- `InverterOptions` (below) says what the installation has: no battery, one PV string, and the limit of the power target.
 
 ### Options
 
@@ -162,7 +187,127 @@ Section `InverterOptions` tells the hub what it cannot read from the inverter, s
 
 The state is published when it differs from the last one sent, at most once per `MinPublishInterval` and at least once per `HeartbeatInterval`. The power values change on almost every poll, so expect about one message per second. Nothing is published to the state topic before the first successful poll or while the inverter is offline.
 
-State JSON: keys in `snake_case`; numbers as JSON numbers in W, kWh, V, A, Hz, VA, °C and %; a value the hub does not know is `null`, never `0`. An enumeration is published twice: as text in `<name>` (for example `"self_use"`) and as the inverter's register value in `<name>_code`.
+### State keys
+
+`<TopicPrefix>/inverter/state` is one flat JSON object. Keys are `snake_case`; numbers are JSON numbers; a value the hub does not know is `null`, never `0`. An enumeration is published twice: as text in `<name>` (for example `"self_use"`) and as the inverter's own register value in `<name>_code`. A key is only there when the installation has it ("When").
+
+In Home Assistant every key is one entity. The first table is enabled by default; the second is disabled by default and can be enabled per entity.
+
+<!-- mqtt-keys:start -->
+
+| Key | Unit | Meaning | When |
+|---|---|---|---|
+| `pv_power` | W | PV power, both strings together | always |
+| `pv_power1` | W | PV string 1 power | always |
+| `pv_power2` | W | PV string 2 power | two PV strings |
+| `battery_power` | W | battery power; positive = charging | battery |
+| `battery_capacity` | % | battery state of charge, 0 to 100 | battery |
+| `house_load` | W | what the house uses (inverter power minus feed-in power) | always |
+| `inverter_power` | W | AC output power of the inverter | always |
+| `feed_in_power` | W | power at the grid connection; positive = export | always |
+| `solar_energy_today` | kWh | solar energy today; back to 0 at midnight | always |
+| `solar_energy_total` | kWh | solar energy, lifetime | always |
+| `battery_output_energy_today` | kWh | energy discharged from the battery today | battery |
+| `battery_input_energy_today` | kWh | energy charged into the battery today | battery |
+| `battery_output_energy_total` | kWh | energy discharged from the battery, lifetime | battery |
+| `battery_input_energy_total` | kWh | energy charged into the battery, lifetime | battery |
+| `feed_in_energy_total` | kWh | energy exported to the grid, lifetime | always |
+| `consume_energy_total` | kWh | energy imported from the grid, lifetime | always |
+| `inverter_status` | text | what the inverter is doing; values below | always |
+| `power_control_mode` | text | remote control mode, read back from the inverter; values below. Command | recognised model |
+| `power_control_power_target` | W | the power target the hub holds; `null` until one is sent after a hub start. Command | recognised model |
+| `use_mode` | text | use mode, read back from the inverter; values below. Command | recognised model |
+
+| Key | Unit | Meaning | When |
+|---|---|---|---|
+| `pv_voltage1` | V | PV string 1 voltage | always |
+| `pv_voltage2` | V | PV string 2 voltage | two PV strings |
+| `pv_current1` | A | PV string 1 current | always |
+| `pv_current2` | A | PV string 2 current | two PV strings |
+| `battery_voltage` | V | battery voltage | battery |
+| `battery_current` | A | battery current; same sign as `battery_power` | battery |
+| `battery_temperature` | °C | battery temperature | battery |
+| `grid_voltage` | V | grid voltage | single-phase |
+| `grid_current` | A | grid current | single-phase |
+| `grid_frequency` | Hz | grid frequency | always |
+| `grid_current_l1` | A | grid current, phase L1 | three-phase |
+| `grid_current_l2` | A | grid current, phase L2 | three-phase |
+| `grid_current_l3` | A | grid current, phase L3 | three-phase |
+| `grid_power_l1` | W | grid power, phase L1 | three-phase |
+| `grid_power_l2` | W | grid power, phase L2 | three-phase |
+| `grid_power_l3` | W | grid power, phase L3 | three-phase |
+| `eps_voltage` | V | backup (EPS) output voltage; `null` without backup output | always |
+| `eps_current` | A | backup (EPS) output current; `null` without backup output | always |
+| `eps_power` | VA | backup (EPS) output power; `null` without backup output | always |
+| `eps_frequency` | Hz | backup (EPS) output frequency; `null` without backup output | always |
+| `inverter_temperature` | °C | inverter temperature | always |
+| `radiator_temperature` | °C | radiator temperature | always |
+| `lock_state` | text | lock state of the inverter; values below. The hub unlocks it by itself | always |
+| `has_fault` | `true` / `false` | `true` when any of the four codes below is not 0 | always |
+| `inverter_fault_code` | number | inverter fault bits as the inverter reports them, not decoded | always |
+| `charger_fault_code` | number | charger fault code, not decoded | always |
+| `manager_fault_code` | number | manager fault code, not decoded | always |
+| `bms_warning_code` | number | battery management warning code, not decoded | battery |
+| `inverter_status_code` | number | register value behind `inverter_status` | always |
+| `lock_state_code` | number | register value behind `lock_state` | always |
+| `use_mode_code` | number | register value behind `use_mode` | always |
+| `power_control_mode_code` | number | register value behind `power_control_mode` | always |
+
+<!-- mqtt-keys:end -->
+
+- "When": `battery` and `two PV strings` follow `InverterOptions`; single-phase or three-phase and "recognised model" follow the serial number the inverter reports. Recognised models are X1-Hybrid-G4 and X3-Hybrid-G4. Another model gets every measurement but no commands.
+- `house_load` and `feed_in_power` need the inverter's grid meter or CT. Without one they mean nothing; the hub cannot tell.
+- A three-phase inverter gets current and power per phase; voltage per phase is not read. The three-phase path has not run on a real X3 yet.
+- Energy values are in the inverter's own steps: 0.1 kWh, and 0.01 kWh for the two grid counters.
+
+### Signs
+
+| Key | Positive | Negative |
+|---|---|---|
+| `battery_power`, `battery_current` | charging | discharging |
+| `feed_in_power` | exporting to the grid | importing from the grid |
+| `power_control_power_target` | import from the grid | export to the grid |
+
+`battery_power` is the inverter's own value, the same one KNX and UDP send. Mind that `feed_in_power` and the power target count in opposite directions.
+
+### Option values and codes
+
+A register value that has no text gives `null` in `<name>` and the number in `<name>_code`.
+
+`inverter_status`:
+
+| Code | Value | Code | Value |
+|---|---|---|---|
+| 0 | `wait` | 7 | `eps` |
+| 1 | `check` | 8 | `self_test` |
+| 2 | `normal` | 9 | `idle` |
+| 3 | `fault` | 10 | `standby` |
+| 4 | `permanent_fault` | 11 | `pv_wake_up_bat` |
+| 5 | `update` | 12 | `gen_check` |
+| 6 | `eps_check` | 13 | `gen_run` |
+
+`lock_state`: 0 `locked`, 1 `unlocked`, 2 `unlocked_advanced`.
+
+`use_mode`:
+
+| Code | Value |
+|---|---|
+| 0 | `self_use` |
+| 1 | `feed_in_priority` |
+| 2 | `backup` |
+| 3 | `manual` |
+| 4, 5 | `null` (peak shaving, smart schedule): shown as a code only, cannot be set |
+
+`power_control_mode`:
+
+| Code | Value | Note |
+|---|---|---|
+| 0 | `disabled` | no remote control |
+| 1 | `power_control` | holds the grid connection at the power target |
+| 5 | `push_power_zero` | |
+| 6 | `self_consume_charge_discharge` | |
+| 7 | `self_consume_charge_only` | |
+| other | `null` | shown as a code only, cannot be set |
 
 ### Commands
 
@@ -178,6 +323,55 @@ Publish to `<TopicPrefix>/inverter/set/<key>` (QoS 1, **not retained**; a retain
 - The use mode is stored in the inverter's EEPROM, which wears out. A repeated `use_mode` costs nothing: nothing is written while the inverter already reports that mode, and the same mode is not written twice while the reported mode has not changed.
 - A command is rejected, and logged as a warning, when the payload is not one of the values above, while the inverter is offline (it is not kept for later), and on an inverter model the hub does not recognise.
 - A command is carried out after the next poll; `power_control_power_target` and `use_mode` in the state topic show the result one or two polls later.
+- The power target is only used in `power_control` mode: positive = import from the grid, negative = export. In the other modes the hub keeps it and sends 0.
+- A mode sent before any target goes out with 0 W; in `power_control` mode that means "no exchange with the grid" until a target arrives. After a hub restart the target is unknown (`null`): send it again.
+- Commands sent while the hub was not connected to the broker are not delivered later.
+
+### Keeping remote control on
+
+Power control is a dead man's switch, on purpose. Every power control command is written to the inverter with a 60 s execution time and a 90 s watchdog. These writes are not stored in the inverter's EEPROM, so repeating them costs nothing.
+
+- To **hold** a mode other than `disabled`: publish `power_control_mode` (or `power_control_power_target`) **at least every 30 s**. Every message, also an identical one, is one write and restarts both timers.
+- To **end** remote control at once: publish `disabled`.
+- When the controller stops for whatever reason (it crashed, the broker is down, the network is gone, the hub is down), no command reaches the inverter any more. The inverter leaves remote control by itself, at most 90 s after the last command, and goes back to its use mode. `power_control_mode` in the state topic shows it.
+
+The hub never repeats a command by itself. If it did, the inverter would stay in a mode after the controller that asked for it is gone.
+
+Not yet measured on a real inverter: whether the mode ends after the 60 s or after the 90 s. With a repeat every 30 s or faster it does not matter.
+
+Example for Home Assistant: hold `self_consume_charge_only` while a helper is on, and switch remote control off when the helper goes off. `mqtt.publish` always publishes; selecting an option that is already selected in the select entity may not.
+
+```yaml
+automation:
+  - alias: "Solax: hold charge-only mode"
+    triggers:
+      - trigger: time_pattern
+        seconds: "/20"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.solax_charge_only
+        state: "on"
+    actions:
+      - action: mqtt.publish
+        data:
+          topic: solaxhub/inverter/set/power_control_mode
+          payload: self_consume_charge_only
+          qos: 1
+          retain: false
+
+  - alias: "Solax: end remote control"
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.solax_charge_only
+        to: "off"
+    actions:
+      - action: mqtt.publish
+        data:
+          topic: solaxhub/inverter/set/power_control_mode
+          payload: disabled
+          qos: 1
+          retain: false
+```
 
 ### Home Assistant discovery
 
@@ -195,6 +389,46 @@ With `DiscoveryEnabled` (the default) Home Assistant creates one device, "Solax 
 - The hub connects with a clean session and publishes `<TopicPrefix>/status` = `online` (QoS 1, retained). The same topic carries `offline` as the last will, and the hub publishes `offline` itself on a clean shutdown.
 - A broker that is down, slow or restarting never delays a poll: MQTT runs in its own background service. It reconnects by itself after 1, 2, 4, … up to 30 s.
 - When a password is sent without TLS to a host that is not the hub's own machine (`localhost`, a loopback address, `host.docker.internal`), the hub logs one warning at start. A broker that runs as another container on the same machine and is reached by its service name gets this warning too; it can be ignored in that layout.
+
+### When entities are unavailable
+
+Home Assistant shows every entity of the device as `unavailable` unless both `<TopicPrefix>/status` and `<TopicPrefix>/inverter/availability` say `online`. So:
+
+| What you see | Cause |
+|---|---|
+| all entities `unavailable` | the hub is stopped, crashed or cut off from the broker (`status` = `offline`, set by the broker through the last will); or the inverter has not answered for 10 s (`availability` = `offline`): inverter off, Modbus connection lost, wrong host |
+| all entities `unavailable` right after the broker restarted | the broker lost its retained messages; the hub publishes them again when it reconnects |
+| one entity `unknown` | its value is `null`: no power target sent yet, no backup output, a mode without a text |
+| an entity is missing | it is disabled by default (enable it in Home Assistant), or the installation does not have it (`InverterOptions`, model) |
+| the device does not appear | `DiscoveryEnabled` is off, the `DiscoveryPrefix` differs from Home Assistant's, the hub's user may not publish there, or the inverter has not been read yet (discovery waits for the first reading) |
+
+While the inverter is offline the hub publishes no state and rejects commands. The last state stays on the broker, retained.
+
+### Coming from the KNX output
+
+MQTT and KNX run side by side; nothing about the KNX output changed.
+
+1. Enable MQTT next to KNX. The MQTT device appears in Home Assistant beside whatever shows the KNX values.
+2. Compare the values. They differ where the table below says so.
+3. During this time, send commands from one side only. Both sides set the same mode and target in the hub, so two controllers would fight.
+4. Move automations and dashboards to the MQTT entities, then set `KnxOptions__Enabled` to `false` (or remove the section).
+
+| | KNX output | MQTT output |
+|---|---|---|
+| Names | option keys such as `HouseLoad`, one group address each | JSON keys such as `house_load`, all in one message. `InverterUseMode` is `use_mode`, `ConsumeEnergy` is `consume_energy_total` |
+| Energy | Wh, 4-byte integer | kWh, decimal |
+| Power | W, 4-byte float | W, whole number. Same value, same sign |
+| Battery state of charge | one byte, percent × 2.55 rounded down, so up to 0.4 % low after decoding | 0 to 100 |
+| Inverter status | one byte, 100 to 113 | text; `inverter_status_code` is 0 to 13 (the KNX value minus 100) |
+| Lock state | one byte, 0 / 1 / 2 | text; `lock_state_code` is the same 0 / 1 / 2 |
+| Use mode, reading | one byte: 0 self use, 1 force time use, 2 back up, 3 feed-in priority, 4 unknown | text; `use_mode_code` is the inverter's value. KNX 3 is `feed_in_priority` (code 1), KNX 1 is `manual` (code 3), KNX 4 is `null` |
+| Use mode, writing | the byte goes to the inverter as it is (see the limitation in the KNX section) | the text is written as the value that reads back as the same text, and only when it differs from the current mode |
+| Power control mode | one byte, the register value, any number accepted | text, only the offered values accepted; `power_control_mode_code` is the same number |
+| Power target | 4-byte float, cut to whole W, no limits, no state | number, limited to ± `PowerControlMaxPower`; its state is in the state topic, `null` until set |
+| A target before any mode (after a hub start) | written with mode 0, which switches remote control off | remembered, not written |
+| Identical repeated command | dropped, so a mode cannot be held | forwarded for power control (the keep-alive); use mode only on a difference |
+| Hub or inverter down | the last value stays on the bus | the entities become `unavailable`; commands are rejected |
+| Values not on KNX | | `pv_power`, `pv_power2`, `feed_in_power`, `feed_in_energy_total`, and everything in the second table of "State keys" |
 
 ---
 
@@ -227,16 +461,16 @@ Open `http://<host>:8080/` on the LAN. The dashboard is **read-only** and has **
 When running interactively, SolaxHub accepts these commands:
 
 ```
-set power-control <mode> [watts]   Set VPP power control mode (re-sent every poll cycle)
+set power-control <mode> [watts]   Set VPP power control mode (sent once)
 set use-mode <name>                Set inverter use mode: self-use | feed-in | backup | force-time | solar-only
 ```
 
 ### `set power-control`
 
-Sets the VPP mode and (for mode 1) the watt target. The command is re-sent to the inverter **every poll cycle** automatically — the inverter stays in the requested mode without any client-side keep-alive loop.
+Sets the VPP mode and (for mode 1) the watt target. The command is sent to the inverter **once**. The inverter leaves the mode by itself when no new command follows (60 s execution time, 90 s watchdog), so type the command again to keep it on, or use MQTT with a controller that repeats it.
 
 ```
-set power-control 0            Disable power control (immediate + stops periodic sending)
+set power-control 0            Disable power control
 set power-control 1 500        Mode 1: GridWTarget = 500W (import from grid)
 set power-control 1 -800       Mode 1: GridWTarget = -800W (export to grid)
 set power-control 7            Mode 7: Self-Consume Charge Only (no watts needed)
@@ -269,9 +503,9 @@ A `linux-amd64` Docker image is built by GitHub Actions and published to the Git
 
 ### Configuration via environment variables
 
-The image ships with structural defaults only — **no secrets are baked in**. Provide all real settings as environment variables at run time using .NET's double-underscore (`__`) convention to map onto `appsettings.json` sections. Array elements use a numeric index (e.g. `IotHubOptions__IotDevices__0__...`).
+The image ships with structural defaults only — **no secrets are baked in**. Provide all real settings as environment variables at run time using .NET's double-underscore (`__`) convention to map onto `appsettings.json` sections (e.g. `MqttOptions__Host`).
 
-Only the Modbus connection is required. KNX, UDP, IoT Hub, and Application Insights are all optional — when disabled or left blank they are skipped at startup:
+Only the Modbus connection is required. MQTT, KNX, UDP, the dashboard and Application Insights are all optional — when disabled or left out they are skipped at startup. For MQTT, start from one of the compose examples (see "MQTT and Home Assistant").
 
 ```bash
 # Minimal run — just the inverter connection
@@ -290,10 +524,11 @@ Add optional integrations as needed:
   -e KnxOptions__IndividualAddress=1.1.100 \
   -e DashboardOptions__Enabled=true \
   -e DashboardOptions__Port=8080 \
-  -e IotHubOptions__IotDevices__0__DeviceId=my-device \
-  -e IotHubOptions__IotDevices__0__IdScope=0ne00000000 \
-  -e IotHubOptions__IotDevices__0__PrimaryKey=*** \
-  -e IotHubOptions__IotDevices__0__SecondaryKey=*** \
+  -e MqttOptions__Enabled=true \
+  -e MqttOptions__Host=mqtt.example.com \
+  -e MqttOptions__UseTls=true \
+  -e MqttOptions__Username=solaxhub \
+  -e MqttOptions__Password="$SOLAXHUB_MQTT_PASSWORD" \
   -e OpenTelemetry__ApplicationInsights__ConnectionString="InstrumentationKey=..."
 ```
 
@@ -318,3 +553,5 @@ The `CI` workflow (`.github/workflows/ci.yml`) publishes to `ghcr.io/thomasgodon
 | Pull request | none (tests only) |
 
 Commits that only touch `*.md`, `.claude/`, `.mcp.json` or `docs/` skip the workflow. A release builds the commit its tag points to, so create the release from `main` with a `v*` semver tag (e.g. `v1.2.3` → `:1.2.3`, `:1.2`, `:latest`). A pre-release gets its version tag but not `:latest`. Pushing a bare git tag no longer publishes anything.
+
+The workflow passes the version into the build (`docker build --build-arg VERSION=...`): the release tag without its `v` for a release, `0.0.0-sha-<commit>` for `:unstable`. The hub reports it to Home Assistant as the device's software version. A local `docker build` without the argument reports `0.0.0-local`.

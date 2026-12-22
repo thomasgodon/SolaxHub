@@ -9,7 +9,7 @@ namespace SolaxHub.Application.Common;
 public sealed record HubVersion(string Value)
 {
     /// <summary>
-    /// Reads the informational version (for example <c>2.0.0</c> or <c>0.0.0-a1b2c3d</c>) and drops
+    /// Reads the informational version (for example <c>2.0.0</c> or <c>0.0.0-sha-a1b2c3d</c>) and drops
     /// the <c>+&lt;commit&gt;</c> build metadata the SDK appends.
     /// </summary>
     public static HubVersion FromAssembly(Assembly assembly)

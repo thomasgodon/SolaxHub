@@ -1,0 +1,33 @@
+# Layout A: the MQTT broker runs on the same machine as the hub.
+#
+# No TLS: the traffic never leaves the machine. The hub shares the host's network, so 127.0.0.1
+# is the host itself and the dashboard port needs no mapping. `network_mode: host` is a Linux
+# Docker feature; the hub has not been tried under it yet.
+#
+# The password comes from the environment or an .env file next to this file
+# (SOLAXHUB_MQTT_PASSWORD=...), never from a file in version control.
+#
+# If the broker is a service in this same compose project instead: drop `network_mode`, map the
+# dashboard port ("8080:8080") and use the broker's service name as MqttOptions__Host. The
+# traffic still stays on the machine, but the hub cannot know that and logs its plain-password
+# warning once at start; it can be ignored in that layout.
+services:
+  solaxhub:
+    image: ghcr.io/thomasgodon/solaxhub:latest   # better: pin a version, e.g. :2.0.0
+    restart: unless-stopped
+    network_mode: host                           # 127.0.0.1 is the host; dashboard on :8080
+    environment:
+      ModbusOptions__Host: "inverter.example.lan"
+      ModbusOptions__Port: "502"
+      ModbusOptions__UnitIdentifier: "1"
+      DashboardOptions__Enabled: "true"
+      DashboardOptions__Port: "8080"
+      MqttOptions__Enabled: "true"
+      MqttOptions__Host: "127.0.0.1"             # port 1883 by default
+      MqttOptions__Username: "solaxhub"
+      MqttOptions__Password: "${SOLAXHUB_MQTT_PASSWORD}"
+      # The power target accepts -M to +M watts. Set it to the inverter's rating, or lower when
+      # the grid connection allows less.
+      InverterOptions__PowerControlMaxPower: "5000"
+      # InverterOptions__HasBattery: "false"     # no battery: no battery entities
+      # InverterOptions__PvStrings: "1"          # one PV string: no entities for the second

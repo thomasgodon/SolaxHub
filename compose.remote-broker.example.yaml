@@ -1,0 +1,35 @@
+# Layout B: the MQTT broker runs on another machine.
+#
+# TLS, for example to a broker behind a TLS-terminating reverse proxy. The broker's certificate
+# is always checked, including its host name, so MqttOptions__Host must be a name the
+# certificate is valid for.
+#
+# The password comes from the environment or an .env file next to this file
+# (SOLAXHUB_MQTT_PASSWORD=...), never from a file in version control.
+services:
+  solaxhub:
+    image: ghcr.io/thomasgodon/solaxhub:latest   # better: pin a version, e.g. :2.0.0
+    restart: unless-stopped
+    ports:
+      - "8080:8080"                              # dashboard
+    environment:
+      ModbusOptions__Host: "inverter.example.lan"
+      ModbusOptions__Port: "502"
+      ModbusOptions__UnitIdentifier: "1"
+      DashboardOptions__Enabled: "true"
+      DashboardOptions__Port: "8080"
+      MqttOptions__Enabled: "true"
+      MqttOptions__Host: "mqtt.example.com"
+      MqttOptions__UseTls: "true"                # port 8883 by default
+      MqttOptions__Username: "solaxhub"
+      MqttOptions__Password: "${SOLAXHUB_MQTT_PASSWORD}"
+      # Only for a broker certificate from a private CA (a self-signed broker): mount the CA
+      # certificate and point the hub at it. Do not switch the check off instead.
+      # MqttOptions__CaCertificatePath: "/certs/ca.crt"
+      # The power target accepts -M to +M watts. Set it to the inverter's rating, or lower when
+      # the grid connection allows less.
+      InverterOptions__PowerControlMaxPower: "5000"
+      # InverterOptions__HasBattery: "false"     # no battery: no battery entities
+      # InverterOptions__PvStrings: "1"          # one PV string: no entities for the second
+    # volumes:
+    #   - ./ca.crt:/certs/ca.crt:ro

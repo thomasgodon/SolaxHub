@@ -15,7 +15,11 @@ RUN dotnet restore SolaxHub/SolaxHub.csproj
 
 # Copy the rest of the source and publish (framework-dependent).
 COPY . .
-RUN dotnet publish SolaxHub/SolaxHub.csproj -c Release -o /app/publish \
+
+# The version the hub reports (Home Assistant shows it as the software version of the device).
+# The CI workflow passes the release tag, or 0.0.0-sha-<commit> for an :unstable image.
+ARG VERSION=0.0.0-local
+RUN dotnet publish SolaxHub/SolaxHub.csproj -c Release -o /app/publish -p:Version="${VERSION}" \
     && rm -f /app/publish/appsettings.Development.json
 
 # ---- Runtime stage ----

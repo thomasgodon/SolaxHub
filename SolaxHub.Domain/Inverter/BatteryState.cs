@@ -1,7 +1,7 @@
 namespace SolaxHub.Domain.Inverter;
 
 public record BatteryState(
-    int Power,             // Watts (negative=charge, positive=discharge)
+    int Power,             // Watts, the inverter's own sign (positive=charging, negative=discharging)
     byte Capacity,         // 0-100%
     double OutputToday,    // kWh
     double InputToday,     // kWh

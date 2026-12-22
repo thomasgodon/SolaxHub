@@ -12,7 +12,7 @@ dotnet build SolaxHub.sln
 dotnet test SolaxHub.sln
 
 # Run a single test
-dotnet test SolaxHub.Integration.Tests/SolaxHub.Integration.Tests.csproj --filter "FullyQualifiedName~SolaxQueryTests"
+dotnet test SolaxHub.Integration.Tests/SolaxHub.Integration.Tests.csproj --filter "FullyQualifiedName~InverterRepositoryTests"
 
 # Run the application
 dotnet run --project SolaxHub/SolaxHub.csproj
@@ -22,29 +22,34 @@ dotnet run --project SolaxHub/SolaxHub.csproj
 docker build -t solaxhub:test .
 ```
 
-Docker config is supplied via environment variables (`Section__Key`, e.g. `ModbusOptions__Host`); no secrets are baked into the image. See README "Docker" section.
+Docker config is supplied via environment variables (`Section__Key`, e.g. `ModbusOptions__Host`); no secrets are baked into the image. See README "Docker" section. The image's version comes from the build argument `VERSION` (`docker build --build-arg VERSION=1.2.3`; the workflow passes the release tag, or `0.0.0-sha-<commit>` for `:unstable`) and is what the hub reports over MQTT. Compose examples: `compose.local-broker.example.yaml`, `compose.remote-broker.example.yaml`; broker ACL: `mosquitto.acl.example`.
 
 ## Architecture Overview
 
-SolaxHub is a .NET 9 Worker Service that bridges a **Solax solar inverter** (via Modbus TCP) to multiple output integrations: **KNX** home automation, **Azure IoT Hub**, and **UDP**. The data flow is:
+SolaxHub is a .NET 10 service that bridges a **Solax solar inverter** (Modbus TCP) to several optional outputs: **MQTT** (with Home Assistant discovery), **KNX**, **UDP** and a **live web dashboard**. It is a DDD clean architecture in four projects plus tests. The data flow is:
 
 ```
-Solax Inverter (Modbus TCP)
+Solax inverter (Modbus TCP)
         ↓
-  SolaxModbusWorker  (polls on configurable interval)
+  InverterPollingWorker (host)          connect + unlock, then every ModbusOptions.PollInterval:
         ↓
-  SolaxPollingService  (sends Queries → builds SolaxData → publishes notification)
+  RefreshInverterDataCommand            handler reads IInverterRepository.ReadSnapshotAsync(),
+        ↓                               refreshes the Inverter aggregate
+  InverterDataRefreshed                 MediatR notification (Application/Inverter/Notifications)
         ↓
-  SolaxDataArrivedNotification  (MediatR INotification)
+  ┌──────────────────────────────────────────┐
+  │ InverterDataRefreshedKnxHandler          │  → KNX group addresses (KnxValueBufferService, IKnxClient)
+  │ InverterDataRefreshedUdpHandler          │  → UDP packets
+  │ InverterDataRefreshedMqttHandler         │  → immutable state into IMqttOutbox (MqttWorker publishes)
+  │ InverterDataRefreshedDashboardHandler    │  → DashboardSnapshot to the SSE broadcaster
+  └──────────────────────────────────────────┘
         ↓
-  ┌─────────────────────────────────────┐
-  │ KnxSolaxDataNotificationHandler     │  → writes KNX group addresses via KnxClient
-  │ IotHubSolaxDataNotificationHandler  │  → sends telemetry to Azure IoT Hub
-  │ UdpSolaxDataNotificationHandler     │  → broadcasts UDP packets
-  └─────────────────────────────────────┘
+  DrainCommandQueueAsync                runs what KNX, MQTT and the console put on IInverterCommandQueue
 ```
 
-**KNX integration** also has two background workers: `KnxConnectionWorker` (maintains connection) and `KnxReceiverWorker` (handles incoming KNX read requests). KNX group addresses are configured as `ReadGroupAddresses` (inverter data → KNX bus) and `WriteGroupAddresses` (KNX bus → inverter commands). Incoming KNX read requests are served from `KnxValueBufferService` (in-memory cache of latest values).
+**Commands to the inverter** never run where they arrive. KNX (`KnxWriteValueRequestHandler`), MQTT (`MqttCommandHandler`) and the console (`ConsoleCommandWorker`) enqueue a delegate on `IInverterCommandQueue`; the poll thread runs the queue after each successful refresh, so only one thread talks Modbus. A failed poll publishes no notification and drains nothing. Power control is sent once per command, never repeated by the hub (`IPowerControlStateService` only remembers the last mode and target).
+
+**KNX** has one background worker, `KnxConnectionWorker` (keeps the tunnel connected; registered only when `KnxOptions.Enabled`). `KnxClient` receives group telegrams: read requests are answered from `KnxValueBufferService` (in-memory cache of the latest values), writes become `KnxWriteValueRequest`s; a write identical to the previous one on the same group address is dropped. `ReadGroupAddresses` = inverter data → bus, `WriteGroupAddresses` = bus → inverter commands.
 
 **MQTT output** (`SolaxHub.Infrastructure/Mqtt/`, epic `docs/epics/2026-12-22-mqtt-home-assistant.md`): `MqttWorker` (a `BackgroundService`, registered only when `MqttOptions.Enabled`) owns the broker connection — connect with last will, `<TopicPrefix>/status`, reconnect with back-off 1–30 s. It is driven one turn at a time through `RunOnceAsync`, which is what the tests call (mocked `IMqttBrokerClient`, fake `TimeProvider`, no broker). Only `MqttNetBrokerClient` references MQTTnet. The poll loop never talks to the broker: `InverterDataRefreshedMqttHandler` builds an immutable `MqttInverterState` with `MqttStateBuilder`, reports the poll to `MqttSourceMonitor` (inverter offline = no successful poll for 10 s) and fills `IMqttOutbox` (one slot, newest wins). The worker publishes availability and state (`MqttPublishPolicy`: on change, at most once per `MinPublishInterval`, at least once per `HeartbeatInterval`). `MqttEntityCatalog` is the one table of all entities (key, platform, unit, classes, "announced when", value getter); state, discovery and command validation all read it. **Its keys, the option values in `MqttEnumerations` and the topics in `MqttTopics` are a public interface: renaming one is a breaking change.** `MqttDiscoveryBuilder` writes the Home Assistant device-based discovery message from the same catalogue; the worker sends it after the first reading, after every reconnect, 1–5 s after Home Assistant's birth message, and when the device or its entity set changes. `HubVersion` (registered by the host from its own assembly) is what discovery reports as `o.sw`. **Commands:** the worker subscribes to `<TopicPrefix>/inverter/set/+` after every connect and hands each message to `MqttCommandHandler`, which validates against the catalogue and only enqueues on `IInverterCommandQueue` (never Modbus in the callback; rejected while the inverter is offline, on a retained message, or on an unrecognised model). Power control commands are always forwarded, also identical repeats (that is the keep-alive; the hub repeats nothing by itself). `use_mode` is EEPROM-backed: written only when it differs from the read-back code, through `SetInverterUseModeCodeCommand` → `IInverterRepository.SetUseModeCodeAsync` (raw Gen4 register value; the `InverterUseMode` enum path used by KNX and the console is numbered differently and is left as it is). `InverterOptions` (`HasBattery`, `PvStrings`, `PowerControlMaxPower`) says what the installation has. Unit scaling shared with the dashboard lives in `InverterUnitExtensions` (Application).
 
@@ -52,18 +57,20 @@ Solax Inverter (Modbus TCP)
 
 **Live dashboard:** the host project uses the `Microsoft.NET.Sdk.Web` SDK (`WebApplication` host) so it can optionally serve a single-page web dashboard. When `DashboardOptions.Enabled` is true, `Program.cs` binds Kestrel to `DashboardOptions.Port` and `MapDashboard()` (`SolaxHub/Dashboard/DashboardEndpoints.cs`) serves `wwwroot/index.html` plus a `/events` Server-Sent Events stream. A MediatR notification handler — `InverterDataRefreshedDashboardHandler` in `SolaxHub.Infrastructure/Dashboard/Notifications/` (Infrastructure, because it reads connection state from `ISolaxModbusClient.IsConnected` / `IKnxClient.IsConnected` / `IMqttBrokerClient.IsConnected`) — projects each refresh into a `DashboardSnapshot` (Application layer) and publishes it via `IInverterSnapshotBroadcaster` (Application singleton), which fans the JSON out to all SSE subscribers. When disabled, no port is bound and the host behaves as a plain worker service. The snapshot carries the full set of values read from the inverter: PV strings 1 & 2, battery (power/SOC/voltage/current/temperature/energy), grid (power/frequency/current/energy, plus per-phase L1/L2/L3 on three-phase X3 inverters), inverter & radiator temperatures, EPS/backup output, and raw fault/warning codes. Domain records store raw register units; the handler scales them to display units. Per-phase grid data is only read/emitted when the serial prefix indicates a three-phase (X3) inverter, and EPS is emitted as `null` when there is no backup output.
 
+**MQTT rules that are easy to break:**
+- Topics (`MqttTopics`), JSON keys (`MqttEntityCatalog`), option values (`MqttEnumerations`) and unique ids are a **public interface**. Adding is fine; renaming or removing needs a major version. The README lists every key and option value, and `MqttReadmeTests` compares it with the catalogue.
+- A development or test instance that connects to a real broker **must use its own `TopicPrefix`** (for example `solaxhub_dev`); with the default prefix it writes into the real Home Assistant entities. Tests never use a broker (`IMqttBrokerClient` is mocked).
+- The MQTT password is never logged, at any level. The broker certificate is always checked when `UseTls` is on.
+- The hub adds no keep-alive of its own: one power control command is one write, nothing on a timer.
+
 **Projects:**
-- `SolaxHub/` — main Worker Service (entry point: `Program.cs`)
-- `SolaxHub.Integration.Tests/` — integration tests using `SolaxHubFixture` which wires real DI with mocked external clients (`ISolaxModbusClient`, `IKnxClient`, `IIotHubDevicesService`)
+- `SolaxHub.Domain/` — no NuGet dependencies: the `Inverter` aggregate, value records (`BatteryState`, `SolarState`, `GridState`, `EpsState`, `FaultState`), enums, `IInverterRepository`. Records hold raw register units.
+- `SolaxHub.Application/` — MediatR commands and notifications, `IInverterCommandQueue`, `IPowerControlStateService`, `InverterOptions`, `DashboardSnapshot` + broadcaster, `IsolatingNotificationPublisher`, `HubVersion`. Composition: `AddApplication(configuration)`.
+- `SolaxHub.Infrastructure/` — `Modbus/` (`ISolaxModbusClient`, `InverterRepository`: all register reads and writes), `Knx/`, `Udp/`, `Mqtt/`, `Dashboard/` (the notification handler). Composition: `AddInfrastructure(configuration)`. Internals are visible to the test project.
+- `SolaxHub/` — the host (`Microsoft.NET.Sdk.Web`): `Program.cs`, `Workers/InverterPollingWorker`, `Workers/ConsoleCommandWorker`, `Dashboard/DashboardEndpoints`, `wwwroot/index.html`, `Extensions/` (`AddSolaxHub()` composition root, observability).
+- `SolaxHub.Integration.Tests/` — xUnit; `SolaxHubFixture` wires the real DI with mocks for `IInverterRepository`, `IKnxClient` and `IMqttBrokerClient`. `InverterRepositoryTests` test the register mapping against a mocked `ISolaxModbusClient`; `MqttWorkerHarness` drives the MQTT worker without a broker.
 
-**Domain folders** under `SolaxHub/`:
-- `Solax/` — Modbus client, queries/commands for all inverter registers, polling service, data models
-- `Knx/` — Falcon SDK client, value buffer service, notification/request handlers, workers
-- `IotHub/` — Azure DPS provisioning + device client, notification handler
-- `Udp/` — UDP sender, notification handler
-- `Extensions/` — root `AddSolaxHub()` composition root
-
-**Configuration** (`appsettings.json`): `SolaxModbusOptions` (host, port, poll interval), `KnxOptions` (enabled, host, port, group address mappings), `IotHubOptions` (array of IoT devices with DPS credentials), `UdpOptions` (enabled, host, port mapping). Features are gated by `Enabled` boolean flags — handlers return early when disabled.
+**Configuration** (`appsettings.json`, or environment variables `Section__Key`): `ModbusOptions` (host, port, unit identifier, poll interval; the only required section), `InverterOptions` (what the installation has), `MqttOptions`, `KnxOptions`, `UdpOptions`, `DashboardOptions`. Every output is gated by an `Enabled` flag, is off unless enabled (the dashboard is on in the shipped `appsettings.json`), and its whole section may be absent. Handlers return early when their output is disabled.
 
 ## General
 - Target .NET 10.0 for all projects.

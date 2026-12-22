@@ -97,11 +97,30 @@ jobs:
           type=semver,pattern={{version}},enable=${{ github.event_name == 'release' }}
           type=semver,pattern={{major}}.{{minor}},enable=${{ github.event_name == 'release' }}
 
+    # The version the hub reports about itself (MQTT discovery: o.sw).
+    #   release -> the release tag without its leading "v" (v1.2.3 -> 1.2.3)
+    #   push    -> 0.0.0-sha-<short commit>, like the :sha-<short> image tag. The "sha-" is needed:
+    #              a bare commit id that happens to be all digits with a leading zero is not a
+    #              valid version and fails the build.
+    - name: Determine version
+      id: version
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        RELEASE_TAG: ${{ github.event.release.tag_name }}
+      run: |
+        if [ "$EVENT_NAME" = "release" ]; then
+          echo "value=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
+        else
+          echo "value=0.0.0-sha-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Build and push image
       uses: docker/build-push-action@v6
       with:
         context: .
         platforms: linux/amd64
         push: true
+        build-args: |
+          VERSION=${{ steps.version.outputs.value }}
         tags: ${{ steps.meta.outputs.tags }}
         labels: ${{ steps.meta.outputs.labels }}

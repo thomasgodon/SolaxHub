@@ -1,0 +1,16 @@
+# Topic permissions for Mosquitto (acl_file), for the default TopicPrefix "solaxhub" and
+# DiscoveryPrefix "homeassistant". With other prefixes, change the lines to match.
+#
+# Without topic permissions every client of the broker can send commands to the inverter.
+
+# the hub
+user solaxhub
+topic readwrite solaxhub/#
+topic write homeassistant/device/solaxhub_inverter/config
+topic read homeassistant/status
+
+# the controller, for example Home Assistant
+user homeassistant
+topic read solaxhub/#
+topic write solaxhub/inverter/set/#
+topic readwrite homeassistant/#
