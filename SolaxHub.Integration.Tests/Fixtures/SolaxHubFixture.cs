@@ -14,12 +14,19 @@ public class SolaxHubFixture
 
     public ServiceProvider ServiceProvider { get; }
 
-    public SolaxHubFixture(Action<IServiceCollection>? configure = null)
+    /// <param name="configure">Extra registrations, applied after the hub's own.</param>
+    /// <param name="settings">
+    /// When given, the configuration is built from these keys only (no appsettings.json, no
+    /// environment), so a test can leave whole option sections out.
+    /// </param>
+    public SolaxHubFixture(Action<IServiceCollection>? configure = null, IDictionary<string, string?>? settings = null)
     {
-        IConfigurationBuilder configurationBuilder = new ConfigurationBuilder()
-            .SetBasePath(Directory.GetCurrentDirectory())
-            .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
-            .AddEnvironmentVariables();
+        IConfigurationBuilder configurationBuilder = settings is null
+            ? new ConfigurationBuilder()
+                .SetBasePath(Directory.GetCurrentDirectory())
+                .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
+                .AddEnvironmentVariables()
+            : new ConfigurationBuilder().AddInMemoryCollection(settings);
         IConfiguration configuration = configurationBuilder.Build();
 
         _serviceCollection.AddLogging();

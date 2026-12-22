@@ -17,9 +17,11 @@ All settings live in `appsettings.json`.
 }
 ```
 
+Only the Modbus section is required. Every output (KNX, UDP, dashboard) is optional: leave its whole section out when you do not use it. An output that fails (a host that does not resolve, a bus that is down) is logged and never stops the other outputs or the poll cycle.
+
 ## KNX Integration
 
-Enable KNX and fill in your tunnel connection details:
+KNX is off by default and needs no configuration while it is off: the shipped `appsettings.json` has no `KnxOptions` section. To use it, add the section, enable it and fill in your tunnel connection details:
 
 ```json
 "KnxOptions": {

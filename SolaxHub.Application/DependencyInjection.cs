@@ -1,5 +1,8 @@
+using MediatR;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using SolaxHub.Application.Common;
 using SolaxHub.Application.Dashboard;
 using SolaxHub.Application.Dashboard.Options;
 using SolaxHub.Application.Inverter.Services;
@@ -12,6 +15,11 @@ public static class DependencyInjection
     public static IServiceCollection AddApplication(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddMediatR(m => m.RegisterServicesFromAssembly(typeof(DependencyInjection).Assembly));
+
+        // One failing output must never stop another. Replace (not TryAdd) so this publisher wins
+        // whichever AddMediatR call ran first.
+        services.Replace(ServiceDescriptor.Singleton<INotificationPublisher, IsolatingNotificationPublisher>());
+
         services.AddSingleton<IInverterStateService, InverterStateService>();
         services.AddSingleton<IPowerControlStateService, PowerControlStateService>();
 
