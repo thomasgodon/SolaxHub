@@ -119,6 +119,38 @@ Additional modes (4, 8, 9, 11) will be supported in future updates.
 
 ---
 
+## MQTT and Home Assistant
+
+SolaxHub can connect to an MQTT broker. MQTT is off by default.
+
+### Options
+
+Section `MqttOptions` (environment: `MqttOptions__Host` and so on).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | switch for the whole MQTT output |
+| `Host` | none | broker host; required when enabled. Without it the hub logs one error and runs without MQTT |
+| `Port` | `1883`, or `8883` when `UseTls` is on | a port that is set always wins |
+| `Username`, `Password` | none | the password is never logged |
+| `UseTls` | `false` | encrypt the connection; the broker's certificate is always checked, including the host name |
+| `CaCertificatePath` | none | a private CA to trust as well (PEM or DER), for a broker with a self-signed certificate. A path that cannot be read is one error, and the hub runs without MQTT |
+| `AllowUntrustedCertificates` | `false` | last resort: encrypts, but no longer proves who the broker is. Logs a warning at every start |
+| `ClientId` | the topic prefix | must be unique on the broker; two clients with one id disconnect each other in a loop |
+| `TopicPrefix` | `solaxhub` | first part of every topic; one per inverter |
+| `DiscoveryEnabled` | `true` | publish Home Assistant discovery |
+| `DiscoveryPrefix` | `homeassistant` | |
+| `MinPublishInterval` | `00:00:01` | never publish state more often than this |
+| `HeartbeatInterval` | `00:01:00` | publish state at least this often |
+
+### Connection
+
+- The hub connects with a clean session and publishes `<TopicPrefix>/status` = `online` (QoS 1, retained). The same topic carries `offline` as the last will, and the hub publishes `offline` itself on a clean shutdown.
+- A broker that is down, slow or restarting never delays a poll: MQTT runs in its own background service. It reconnects by itself after 1, 2, 4, … up to 30 s.
+- When a password is sent without TLS to a host that is not the hub's own machine (`localhost`, a loopback address, `host.docker.internal`), the hub logs one warning at start. A broker that runs as another container on the same machine and is reached by its service name gets this warning too; it can be ignored in that layout.
+
+---
+
 ## Live dashboard
 
 SolaxHub can host a single-page web dashboard that shows all inverter values (solar, battery, grid, inverter status) plus each integration's connection state, updating **live on every poll** — no manual refresh. The host pushes updates to the browser over **Server-Sent Events**, so the page reflects each poll cycle (~1 s) the moment it lands.

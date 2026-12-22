@@ -4,6 +4,7 @@ using Moq;
 using SolaxHub.Domain.Inverter;
 using SolaxHub.Extensions;
 using SolaxHub.Infrastructure.Knx.Client;
+using SolaxHub.Infrastructure.Mqtt.Client;
 using SolaxHub.Integration.Tests.Fixtures.Extensions;
 
 namespace SolaxHub.Integration.Tests.Fixtures;
@@ -37,6 +38,8 @@ public class SolaxHubFixture
 
         _serviceCollection.ReplaceWithMock<IInverterRepository>(ServiceLifetime.Singleton);
         _serviceCollection.ReplaceWithMock<IKnxClient>(ServiceLifetime.Singleton);
+        // No test ever talks to a real broker.
+        _serviceCollection.ReplaceWithMock<IMqttBrokerClient>(ServiceLifetime.Singleton);
 
         ServiceProvider = _serviceCollection.BuildServiceProvider();
     }

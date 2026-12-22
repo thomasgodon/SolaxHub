@@ -1,0 +1,96 @@
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
+using Moq;
+using SolaxHub.Infrastructure.Mqtt.Client;
+using SolaxHub.Infrastructure.Mqtt.Options;
+using SolaxHub.Infrastructure.Mqtt.Services;
+using SolaxHub.Infrastructure.Mqtt.Workers;
+using SolaxHub.Integration.Tests.Fixtures;
+
+namespace SolaxHub.Integration.Tests.Mqtt;
+
+/// <summary>
+/// An <see cref="MqttWorker"/> wired to a mocked broker client and a fake clock. Tests drive the
+/// worker one turn at a time through <see cref="MqttWorker.RunOnceAsync"/>: no broker, no threads,
+/// no sleeping.
+/// </summary>
+internal sealed class MqttWorkerHarness
+{
+    public const string Password = "s3cr3t-broker-password";
+
+    private bool _connected;
+
+    public MqttWorkerHarness(Action<MqttOptions>? configure = null)
+    {
+        Options = new MqttOptions { Enabled = true, Host = "broker.example.lan" };
+        configure?.Invoke(Options);
+
+        Client.SetupGet(c => c.IsConnected).Returns(() => _connected);
+        Client.Setup(c => c.ConnectAsync(It.IsAny<MqttConnectionSettings>(), It.IsAny<CancellationToken>()))
+            .Returns((MqttConnectionSettings settings, CancellationToken _) =>
+            {
+                ConnectAttempts.Add(settings);
+                if (ConnectFailure is not null)
+                    throw ConnectFailure;
+                _connected = true;
+                return Task.CompletedTask;
+            });
+        Client.Setup(c => c.PublishAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<MqttQos>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Returns((string topic, string payload, MqttQos qos, bool retain, CancellationToken _) =>
+            {
+                if (PublishFailure is not null)
+                    throw PublishFailure;
+                Published.Add(new PublishedMessage(topic, payload, qos, retain));
+                return Task.CompletedTask;
+            });
+        Client.Setup(c => c.SubscribeAsync(It.IsAny<string>(), It.IsAny<MqttQos>(), It.IsAny<CancellationToken>()))
+            .Returns((string filter, MqttQos qos, CancellationToken _) =>
+            {
+                Subscriptions.Add((filter, qos));
+                return Task.CompletedTask;
+            });
+        Client.Setup(c => c.SetMessageHandler(It.IsAny<Func<MqttReceivedMessage, Task>?>()))
+            .Callback((Func<MqttReceivedMessage, Task>? handler) => MessageHandler = handler);
+        Client.Setup(c => c.DisconnectAsync(It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                _connected = false;
+                return Task.CompletedTask;
+            });
+
+        Worker = new MqttWorker(Client.Object, Outbox, Microsoft.Extensions.Options.Options.Create(Options), Time, Logger);
+    }
+
+    public MqttOptions Options { get; }
+    public Mock<IMqttBrokerClient> Client { get; } = new();
+    public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero));
+    public MqttOutbox Outbox { get; } = new();
+    public TestLogger<MqttWorker> Logger { get; } = new();
+    public MqttWorker Worker { get; }
+
+    /// <summary>Every connection attempt, with the settings the worker handed to the client.</summary>
+    public List<MqttConnectionSettings> ConnectAttempts { get; } = [];
+
+    /// <summary>Every successful publish, in order.</summary>
+    public List<PublishedMessage> Published { get; } = [];
+
+    public List<(string Filter, MqttQos Qos)> Subscriptions { get; } = [];
+
+    /// <summary>The callback the worker registered for incoming messages.</summary>
+    public Func<MqttReceivedMessage, Task>? MessageHandler { get; private set; }
+
+    /// <summary>When set, connecting throws this.</summary>
+    public Exception? ConnectFailure { get; set; }
+
+    /// <summary>When set, publishing throws this.</summary>
+    public Exception? PublishFailure { get; set; }
+
+    public Task<TimeSpan> RunOnceAsync() => Worker.RunOnceAsync(CancellationToken.None);
+
+    /// <summary>The broker drops the connection.</summary>
+    public void DropConnection() => _connected = false;
+
+    public IEnumerable<PublishedMessage> PublishedTo(string topic) => Published.Where(m => m.Topic == topic);
+
+    internal sealed record PublishedMessage(string Topic, string Payload, MqttQos Qos, bool Retain);
+}

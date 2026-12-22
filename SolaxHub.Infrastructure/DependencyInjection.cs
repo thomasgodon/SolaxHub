@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using SolaxHub.Application.Inverter.Services;
 using SolaxHub.Domain.Inverter;
 using SolaxHub.Infrastructure.Knx.Client;
@@ -9,6 +10,10 @@ using SolaxHub.Infrastructure.Knx.Workers;
 using SolaxHub.Infrastructure.Modbus;
 using SolaxHub.Infrastructure.Modbus.Client;
 using SolaxHub.Infrastructure.Modbus.Options;
+using SolaxHub.Infrastructure.Mqtt.Client;
+using SolaxHub.Infrastructure.Mqtt.Options;
+using SolaxHub.Infrastructure.Mqtt.Services;
+using SolaxHub.Infrastructure.Mqtt.Workers;
 using SolaxHub.Infrastructure.Udp.Options;
 
 namespace SolaxHub.Infrastructure;
@@ -39,6 +44,19 @@ public static class DependencyInjection
 
         // UDP
         services.Configure<UdpOptions>(configuration.GetSection(nameof(UdpOptions)));
+
+        // MQTT
+        services.Configure<MqttOptions>(configuration.GetSection(nameof(MqttOptions)));
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<IMqttBrokerClient, MqttNetBrokerClient>();
+        services.AddSingleton<IMqttOutbox, MqttOutbox>();
+
+        // Only run the worker when MQTT is enabled: no connection attempt, no log line otherwise.
+        var mqttOptions = configuration.GetSection(nameof(MqttOptions)).Get<MqttOptions>();
+        if (mqttOptions?.Enabled is true)
+        {
+            services.AddHostedService<MqttWorker>();
+        }
 
         return services;
     }
