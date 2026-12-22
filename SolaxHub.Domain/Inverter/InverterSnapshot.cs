@@ -15,5 +15,8 @@ public record InverterSnapshot(
     short InverterTemperature,
     short RadiatorTemperature,
     EpsState Eps,
-    FaultState Faults
+    FaultState Faults,
+    // Raw register values, next to the enums above (which renumber them). 0 when not read.
+    ushort UseModeCode = 0,
+    ushort LockStateCode = 0
 );

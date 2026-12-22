@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.Extensions.Options;
 using SolaxHub.Application.Dashboard;
 using SolaxHub.Application.Dashboard.Options;
+using SolaxHub.Application.Inverter;
 using SolaxHub.Application.Inverter.Notifications;
 using SolaxHub.Infrastructure.Knx.Client;
 using SolaxHub.Infrastructure.Knx.Options;
@@ -66,16 +67,16 @@ internal sealed class InverterDataRefreshedDashboardHandler : INotificationHandl
             RadiatorTemperature = inverter.RadiatorTemperature,
             Solar = new SolarDto
             {
-                // Raw registers are in 0.1 V / 0.1 A units.
-                Voltage = inverter.Solar.Voltage1 / 10.0,
-                Current = inverter.Solar.Current1 / 10.0,
+                // Raw registers are in 0.1 V / 0.1 A units; InverterUnitExtensions scales them.
+                Voltage = inverter.Solar.Voltage1Volts(),
+                Current = inverter.Solar.Current1Amps(),
                 Power = inverter.Solar.Power1,
                 EnergyToday = inverter.Solar.EnergyToday,
                 EnergyTotal = inverter.Solar.EnergyTotal,
-                Voltage2 = inverter.Solar.Voltage2 / 10.0,
-                Current2 = inverter.Solar.Current2 / 10.0,
+                Voltage2 = inverter.Solar.Voltage2Volts(),
+                Current2 = inverter.Solar.Current2Amps(),
                 Power2 = inverter.Solar.Power2,
-                PowerTotal = inverter.Solar.Power1 + inverter.Solar.Power2
+                PowerTotal = inverter.Solar.TotalPower()
             },
             Battery = new BatteryDto
             {
@@ -85,17 +86,17 @@ internal sealed class InverterDataRefreshedDashboardHandler : INotificationHandl
                 InputToday = inverter.Battery.InputToday,
                 OutputTotal = inverter.Battery.OutputTotal,
                 InputTotal = inverter.Battery.InputTotal,
-                Voltage = inverter.Battery.Voltage / 10.0,
-                Current = inverter.Battery.Current / 10.0,
-                Temperature = inverter.Battery.Temperature / 10.0
+                Voltage = inverter.Battery.VoltageVolts(),
+                Current = inverter.Battery.CurrentAmps(),
+                Temperature = inverter.Battery.TemperatureCelsius()
             },
             Grid = new GridDto
             {
                 FeedInPower = inverter.Grid.FeedInPower,
                 FeedInEnergy = inverter.Grid.FeedInEnergy,
                 ConsumeEnergy = inverter.Grid.ConsumeEnergy,
-                Frequency = inverter.Grid.Frequency / 100.0,
-                Current = inverter.Grid.Current / 10.0,
+                Frequency = inverter.Grid.FrequencyHertz(),
+                Current = inverter.Grid.CurrentAmps(),
                 Phases = MapPhases(inverter.Grid)
             },
             Eps = MapEps(inverter.Eps),
@@ -127,24 +128,24 @@ internal sealed class InverterDataRefreshedDashboardHandler : INotificationHandl
             return null;
 
         var phases = new List<GridPhaseDto>(3);
-        if (grid.PhaseR is { } r) phases.Add(new GridPhaseDto { Name = "L1", Current = r.Current / 10.0, Power = r.Power });
-        if (grid.PhaseS is { } s) phases.Add(new GridPhaseDto { Name = "L2", Current = s.Current / 10.0, Power = s.Power });
-        if (grid.PhaseT is { } t) phases.Add(new GridPhaseDto { Name = "L3", Current = t.Current / 10.0, Power = t.Power });
+        if (grid.PhaseR is { } r) phases.Add(new GridPhaseDto { Name = "L1", Current = r.CurrentAmps(), Power = r.Power });
+        if (grid.PhaseS is { } s) phases.Add(new GridPhaseDto { Name = "L2", Current = s.CurrentAmps(), Power = s.Power });
+        if (grid.PhaseT is { } t) phases.Add(new GridPhaseDto { Name = "L3", Current = t.CurrentAmps(), Power = t.Power });
         return phases.ToArray();
     }
 
     /// <summary>Projects EPS output; returns null when the inverter reports no backup output.</summary>
     private static EpsDto? MapEps(Domain.Inverter.EpsState eps)
     {
-        if (eps.Voltage == 0 && eps.Power == 0 && eps.Current == 0)
+        if (eps.HasOutput() is false)
             return null;
 
         return new EpsDto
         {
-            Voltage = eps.Voltage / 10.0,
-            Current = eps.Current / 10.0,
+            Voltage = eps.VoltageVolts(),
+            Current = eps.CurrentAmps(),
             Power = eps.Power,
-            Frequency = eps.Frequency / 100.0
+            Frequency = eps.FrequencyHertz()
         };
     }
 }

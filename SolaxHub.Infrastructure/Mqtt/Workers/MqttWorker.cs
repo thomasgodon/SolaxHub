@@ -5,12 +5,14 @@ using Microsoft.Extensions.Options;
 using SolaxHub.Infrastructure.Mqtt.Client;
 using SolaxHub.Infrastructure.Mqtt.Options;
 using SolaxHub.Infrastructure.Mqtt.Services;
+using SolaxHub.Infrastructure.Mqtt.State;
 
 namespace SolaxHub.Infrastructure.Mqtt.Workers;
 
 /// <summary>
-/// Owns the broker connection: connects, says the hub is alive, and reconnects by itself with a
-/// back-off. Runs entirely apart from the poll loop, which only fills the <see cref="IMqttOutbox"/>.
+/// Owns the broker connection: connects, says the hub is alive, publishes the inverter's
+/// availability and state, and reconnects by itself with a back-off. Runs entirely apart from the
+/// poll loop, which only fills the <see cref="IMqttOutbox"/>.
 /// </summary>
 internal sealed class MqttWorker : BackgroundService
 {
@@ -22,29 +24,40 @@ internal sealed class MqttWorker : BackgroundService
 
     private readonly IMqttBrokerClient _client;
     private readonly IMqttOutbox _outbox;
+    private readonly MqttSourceMonitor _sourceMonitor;
     private readonly MqttOptions _options;
     private readonly MqttTopics _topics;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<MqttWorker> _logger;
     private readonly MqttBackoff _backoff = new();
+    private readonly MqttPublishPolicy _publishPolicy;
 
     private bool? _prepared;
     private MqttConnectionSettings? _settings;
     private bool _sessionOpen;
 
+    /// <summary>The newest state taken from the outbox; what the state topic should show.</summary>
+    private MqttInverterState? _current;
+
+    /// <summary>What the availability topic says on the broker; null when it must be (re)published.</summary>
+    private bool? _publishedOnline;
+
     public MqttWorker(
         IMqttBrokerClient client,
         IMqttOutbox outbox,
+        MqttSourceMonitor sourceMonitor,
         IOptions<MqttOptions> options,
         TimeProvider timeProvider,
         ILogger<MqttWorker> logger)
     {
         _client = client;
         _outbox = outbox;
+        _sourceMonitor = sourceMonitor;
         _options = options.Value;
         _topics = new MqttTopics(_options);
         _timeProvider = timeProvider;
         _logger = logger;
+        _publishPolicy = new MqttPublishPolicy(timeProvider, _options.MinPublishInterval, _options.HeartbeatInterval);
     }
 
     protected override async Task ExecuteAsync(CancellationToken cancellationToken)
@@ -110,6 +123,7 @@ internal sealed class MqttWorker : BackgroundService
                 _backoff.Reset();
             }
 
+            await StepAsync(cancellationToken);
             return TickInterval;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -153,6 +167,41 @@ internal sealed class MqttWorker : BackgroundService
             _settings!.Host, _settings.Port, _settings.ClientId);
 
         await _client.PublishAsync(_topics.Status, MqttTopics.Online, MqttQos.AtLeastOnce, retain: true, cancellationToken);
+
+        // A new session: the broker may have lost or never seen what was published before.
+        _publishedOnline = null;
+        _publishPolicy.Reset();
+    }
+
+    /// <summary>The work that is due while connected: availability first, then state.</summary>
+    private async Task StepAsync(CancellationToken cancellationToken)
+    {
+        if (_outbox.TryTake(out var taken))
+            _current = taken;
+
+        var online = _sourceMonitor.IsOnline;
+        if (_publishedOnline != online)
+        {
+            var wasOnline = _publishedOnline is true;
+            await _client.PublishAsync(_topics.Availability, online ? MqttTopics.Online : MqttTopics.Offline,
+                MqttQos.AtLeastOnce, retain: true, cancellationToken);
+            _publishedOnline = online;
+
+            if (wasOnline)
+                _logger.LogWarning("The inverter has delivered no data for {Timeout}; its MQTT entities are unavailable",
+                    MqttSourceMonitor.OfflineAfter);
+        }
+
+        // Nothing goes to the state topic before the first successful poll or while the source is
+        // offline: the retained state stays, and the availability topic says it is stale.
+        if (online is false || _current is null)
+            return;
+
+        if (_publishPolicy.IsDue(_current.StateJson))
+        {
+            await _client.PublishAsync(_topics.State, _current.StateJson, MqttQos.AtMostOnce, retain: true, cancellationToken);
+            _publishPolicy.MarkPublished(_current.StateJson);
+        }
     }
 
     private async Task DisconnectQuietlyAsync()

@@ -28,7 +28,9 @@ internal static class TestSnapshots
         InverterTemperature: 41,
         RadiatorTemperature: 38,
         Eps: new EpsState(0, 0, 0, 0),
-        Faults: new FaultState(0, 0, 0, 0));
+        Faults: new FaultState(0, 0, 0, 0),
+        UseModeCode: 0,
+        LockStateCode: 2);
 
     /// <summary>An <see cref="DomainInverter"/> refreshed once from <paramref name="snapshot"/>.</summary>
     public static DomainInverter ToInverter(this InverterSnapshot snapshot)

@@ -143,6 +143,26 @@ Section `MqttOptions` (environment: `MqttOptions__Host` and so on).
 | `MinPublishInterval` | `00:00:01` | never publish state more often than this |
 | `HeartbeatInterval` | `00:01:00` | publish state at least this often |
 
+Section `InverterOptions` tells the hub what it cannot read from the inverter, so that only values the installation really has are published:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `HasBattery` | `true` | `false`: no battery values |
+| `PvStrings` | `2` | `1`: no values for the second PV string |
+| `PowerControlMaxPower` | `30000` | W; the power target accepts `-M` to `+M`. Set it to the inverter's rating, or lower when the grid connection allows less |
+
+### Topics
+
+| Topic | Payload | QoS | Retained |
+|---|---|---|---|
+| `<TopicPrefix>/status` | the hub: `online` / `offline`; `offline` is also the last will | 1 | yes |
+| `<TopicPrefix>/inverter/availability` | `online` while the inverter delivers data, `offline` when 10 s pass without a successful poll | 1 | yes |
+| `<TopicPrefix>/inverter/state` | one flat JSON object with every value | 0 | yes |
+
+The state is published when it differs from the last one sent, at most once per `MinPublishInterval` and at least once per `HeartbeatInterval`. The power values change on almost every poll, so expect about one message per second. Nothing is published to the state topic before the first successful poll or while the inverter is offline.
+
+State JSON: keys in `snake_case`; numbers as JSON numbers in W, kWh, V, A, Hz, VA, °C and %; a value the hub does not know is `null`, never `0`. An enumeration is published twice: as text in `<name>` (for example `"self_use"`) and as the inverter's register value in `<name>_code`.
+
 ### Connection
 
 - The hub connects with a clean session and publishes `<TopicPrefix>/status` = `online` (QoS 1, retained). The same topic carries `offline` as the last will, and the hub publishes `offline` itself on a clean shutdown.

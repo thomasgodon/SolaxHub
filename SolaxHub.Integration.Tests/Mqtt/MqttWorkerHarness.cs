@@ -58,7 +58,24 @@ internal sealed class MqttWorkerHarness
                 return Task.CompletedTask;
             });
 
-        Worker = new MqttWorker(Client.Object, Outbox, Microsoft.Extensions.Options.Options.Create(Options), Time, Logger);
+        Monitor = new MqttSourceMonitor(Time);
+        Worker = new MqttWorker(Client.Object, Outbox, Monitor, Microsoft.Extensions.Options.Options.Create(Options), Time, Logger);
+    }
+
+    public MqttSourceMonitor Monitor { get; }
+
+    /// <summary>What the poll thread does after a successful poll: report it and leave the state in the outbox.</summary>
+    public void Poll(MqttInverterState state)
+    {
+        Monitor.ReportPoll(state);
+        Outbox.Put(state);
+    }
+
+    /// <summary>A successful poll, then one turn of the worker.</summary>
+    public async Task PollAndRunAsync(MqttInverterState state)
+    {
+        Poll(state);
+        await RunOnceAsync();
     }
 
     public MqttOptions Options { get; }

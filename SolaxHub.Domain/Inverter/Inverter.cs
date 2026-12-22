@@ -26,6 +26,18 @@ public sealed class Inverter : AggregateRoot
     public EpsState Eps { get; private set; } = new(0, 0, 0, 0);
     public FaultState Faults { get; private set; } = new(0, 0, 0, 0);
 
+    /// <summary>The use-mode register as the inverter reports it (Gen4: 0 self use, 1 feed-in priority, 2 backup, 3 manual).</summary>
+    public ushort UseModeCode { get; private set; }
+
+    /// <summary>The lock-state register as the inverter reports it (0 locked, 1 unlocked, 2 unlocked advanced).</summary>
+    public ushort LockStateCode { get; private set; }
+
+    /// <summary>The run-mode register as the inverter reports it (0 to 13); <see cref="Status"/> holds it plus 100.</summary>
+    public int StatusCode => (int)Status - 100;
+
+    /// <summary>True for the Gen4 hybrids the hub has been written for; only these get controls.</summary>
+    public bool IsRecognisedModel => Type is InverterType.X1HybridG4 or InverterType.X3HybridG4;
+
     public int HouseLoad => InverterPower - Grid.FeedInPower;
 
     /// <summary>True for three-phase (X3) inverters; gates per-phase grid data.</summary>
@@ -49,6 +61,8 @@ public sealed class Inverter : AggregateRoot
         RadiatorTemperature = snapshot.RadiatorTemperature;
         Eps = snapshot.Eps;
         Faults = snapshot.Faults;
+        UseModeCode = snapshot.UseModeCode;
+        LockStateCode = snapshot.LockStateCode;
 
         AddDomainEvent(new InverterDataRefreshed(this));
     }

@@ -13,6 +13,7 @@ using SolaxHub.Infrastructure.Modbus.Options;
 using SolaxHub.Infrastructure.Mqtt.Client;
 using SolaxHub.Infrastructure.Mqtt.Options;
 using SolaxHub.Infrastructure.Mqtt.Services;
+using SolaxHub.Infrastructure.Mqtt.State;
 using SolaxHub.Infrastructure.Mqtt.Workers;
 using SolaxHub.Infrastructure.Udp.Options;
 
@@ -50,6 +51,8 @@ public static class DependencyInjection
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IMqttBrokerClient, MqttNetBrokerClient>();
         services.AddSingleton<IMqttOutbox, MqttOutbox>();
+        services.AddSingleton<MqttSourceMonitor>();
+        services.AddSingleton<MqttStateBuilder>();
 
         // Only run the worker when MQTT is enabled: no connection attempt, no log line otherwise.
         var mqttOptions = configuration.GetSection(nameof(MqttOptions)).Get<MqttOptions>();

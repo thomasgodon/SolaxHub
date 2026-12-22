@@ -61,8 +61,8 @@ public class MqttClientRulesTests
     {
         // Arrange
         var outbox = new MqttOutbox();
-        outbox.Put(new MqttInverterState("{\"n\":1}"));
-        outbox.Put(new MqttInverterState("{\"n\":2}"));
+        outbox.Put(TestStates.WithJson("{\"n\":1}"));
+        outbox.Put(TestStates.WithJson("{\"n\":2}"));
 
         // Act
         var first = outbox.TryTake(out var state);
@@ -82,7 +82,7 @@ public class MqttClientRulesTests
         var wait = outbox.WaitAsync(TimeSpan.FromMinutes(1), CancellationToken.None);
 
         // Act
-        outbox.Put(new MqttInverterState("{}"));
+        outbox.Put(TestStates.WithJson("{}"));
 
         // Assert
         (await Task.WhenAny(wait, Task.Delay(TimeSpan.FromSeconds(5)))).Should().Be(wait);

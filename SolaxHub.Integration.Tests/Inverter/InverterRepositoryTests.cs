@@ -168,6 +168,50 @@ public class InverterRepositoryTests
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(7)]   // not a known state: the enum falls back to Locked, the raw code is kept
+    public async Task Given_LockState_Register_Should_Keep_The_Raw_Code(byte rawValue)
+    {
+        var clientMock = CreateClientMock(m =>
+            m.Setup(c => c.ReadInputRegistersAsync(
+                    It.Is<ushort>(a => a == InputRegisters.LockState), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Memory<byte>([0, rawValue])));
+
+        var repo = BuildRepository(clientMock);
+
+        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+
+        snapshot.LockStateCode.Should().Be(rawValue);
+        clientMock.VerifyAll();
+    }
+
+    [Theory]
+    [InlineData(0, InverterUseMode.SelfUse)]
+    [InlineData(1, InverterUseMode.FeedInPriority)]
+    [InlineData(2, InverterUseMode.BackUp)]
+    [InlineData(3, InverterUseMode.ForceTimeUse)]
+    [InlineData(4, InverterUseMode.Unknown)]
+    [InlineData(5, InverterUseMode.Unknown)]
+    public async Task Given_UseMode_Register_Should_Keep_The_Raw_Code_Next_To_The_Enum(byte rawValue, InverterUseMode expected)
+    {
+        var clientMock = CreateClientMock(m =>
+            m.Setup(c => c.ReadInputRegistersAsync(
+                    It.Is<ushort>(a => a == InputRegisters.SolarChargerUseMode), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Memory<byte>([0, rawValue])));
+
+        var repo = BuildRepository(clientMock);
+
+        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+
+        // The enum (what KNX and UDP send) is unchanged; the raw code is what MQTT publishes.
+        snapshot.UseMode.Should().Be(expected);
+        snapshot.UseModeCode.Should().Be(rawValue);
+        clientMock.VerifyAll();
+    }
+
+    [Theory]
     [InlineData(new byte[] { 0x00, 0x19 }, 2.5)]   // raw 25 → 2.5 kWh
     [InlineData(new byte[] { 0x01, 0x2C }, 30.0)]  // raw 300 → 30.0 kWh (old code would return 0.1)
     public async Task Given_SolarEnergyToday_Register_Should_Decode_BigEndian_U16_Scale_0_1(byte[] wireBytes, double expected)
