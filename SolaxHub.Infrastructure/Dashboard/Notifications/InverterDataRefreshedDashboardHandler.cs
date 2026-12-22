@@ -7,6 +7,8 @@ using SolaxHub.Application.Inverter.Notifications;
 using SolaxHub.Infrastructure.Knx.Client;
 using SolaxHub.Infrastructure.Knx.Options;
 using SolaxHub.Infrastructure.Modbus.Client;
+using SolaxHub.Infrastructure.Mqtt.Client;
+using SolaxHub.Infrastructure.Mqtt.Options;
 using SolaxHub.Infrastructure.Udp.Options;
 using System.Text.Json;
 
@@ -27,21 +29,27 @@ internal sealed class InverterDataRefreshedDashboardHandler : INotificationHandl
     private readonly DashboardOptions _dashboardOptions;
     private readonly KnxOptions _knxOptions;
     private readonly UdpOptions _udpOptions;
+    private readonly IMqttBrokerClient _mqttClient;
+    private readonly MqttOptions _mqttOptions;
 
     public InverterDataRefreshedDashboardHandler(
         IInverterSnapshotBroadcaster broadcaster,
         ISolaxModbusClient modbusClient,
         IKnxClient knxClient,
+        IMqttBrokerClient mqttClient,
         IOptions<DashboardOptions> dashboardOptions,
         IOptions<KnxOptions> knxOptions,
-        IOptions<UdpOptions> udpOptions)
+        IOptions<UdpOptions> udpOptions,
+        IOptions<MqttOptions> mqttOptions)
     {
         _broadcaster = broadcaster;
         _modbusClient = modbusClient;
         _knxClient = knxClient;
+        _mqttClient = mqttClient;
         _dashboardOptions = dashboardOptions.Value;
         _knxOptions = knxOptions.Value;
         _udpOptions = udpOptions.Value;
+        _mqttOptions = mqttOptions.Value;
     }
 
     public Task Handle(InverterDataRefreshed notification, CancellationToken cancellationToken)
@@ -112,7 +120,12 @@ internal sealed class InverterDataRefreshedDashboardHandler : INotificationHandl
             {
                 Modbus = new ModbusConnectionDto { Connected = _modbusClient.IsConnected },
                 Knx = new KnxConnectionDto { Enabled = _knxOptions.Enabled, Connected = _knxClient.IsConnected },
-                Udp = new UdpConnectionDto { Enabled = _udpOptions.Enabled }
+                Udp = new UdpConnectionDto { Enabled = _udpOptions.Enabled },
+                Mqtt = new MqttConnectionDto
+                {
+                    Enabled = _mqttOptions.Enabled,
+                    Connected = _mqttOptions.Enabled && _mqttClient.IsConnected
+                }
             }
         };
 

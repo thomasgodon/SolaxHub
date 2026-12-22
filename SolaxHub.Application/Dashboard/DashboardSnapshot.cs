@@ -115,6 +115,15 @@ public record ConnectionsDto
     public required ModbusConnectionDto Modbus { get; init; }
     public required KnxConnectionDto Knx { get; init; }
     public required UdpConnectionDto Udp { get; init; }
+    public required MqttConnectionDto Mqtt { get; init; }
+}
+
+public record MqttConnectionDto
+{
+    public required bool Enabled { get; init; }
+
+    /// <summary>The hub is connected to the broker right now.</summary>
+    public required bool Connected { get; init; }
 }
 
 public record ModbusConnectionDto

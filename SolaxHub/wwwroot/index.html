@@ -177,6 +177,7 @@
         <span class="pill"><span class="dot" id="dot-modbus"></span><span class="label">Modbus</span> <span id="st-modbus">—</span></span>
         <span class="pill"><span class="dot" id="dot-knx"></span><span class="label">KNX</span> <span id="st-knx">—</span></span>
         <span class="pill"><span class="dot" id="dot-udp"></span><span class="label">UDP</span> <span id="st-udp">—</span></span>
+        <span class="pill"><span class="dot" id="dot-mqtt"></span><span class="label">MQTT</span> <span id="st-mqtt">—</span></span>
       </div>
       <div class="live"><span class="dot" id="dot-live"></span><span class="stamp" id="stamp">connecting…</span></div>
     </header>
@@ -311,6 +312,9 @@
         : (d.connections.knx.connected ? { cls: "ok", text: "connected" } : { cls: "bad", text: "disconnected" }));
       setConn("dot-udp", "st-udp", d.connections.udp.enabled
         ? { cls: "ok", text: "enabled" } : { cls: "off", text: "disabled" });
+      setConn("dot-mqtt", "st-mqtt", !d.connections.mqtt.enabled
+        ? { cls: "off", text: "disabled" }
+        : (d.connections.mqtt.connected ? { cls: "ok", text: "connected" } : { cls: "bad", text: "disconnected" }));
 
       // solar (hero shows combined PV power across both strings)
       $("solar-power").textContent = fmt(d.solar.powerTotal);

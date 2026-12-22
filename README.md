@@ -216,6 +216,8 @@ When enabled, the host binds Kestrel to the configured port and serves:
 | `/` | The dashboard page (dark, responsive — phone to desktop) |
 | `/events` | Server-Sent Events stream of the latest snapshot JSON |
 
+The header shows one pill per connection: Modbus (connected / disconnected), KNX and MQTT (disabled / connected / disconnected) and UDP (enabled / disabled). The MQTT pill is the connection to the broker.
+
 Open `http://<host>:8080/` on the LAN. The dashboard is **read-only** and has **no authentication** — intended for trusted local networks only. When `Enabled` is `false`, no web server is started and the host behaves as a plain worker service.
 
 ---
