@@ -28,6 +28,10 @@ public partial class RegisterCatalogTests
     [GeneratedRegex("^[a-z][a-z0-9_]*$")]
     private static partial Regex SnakeCase();
 
+    // A text may start with a digit ("50_hz").
+    [GeneratedRegex("^[a-z0-9][a-z0-9_]*$")]
+    private static partial Regex SnakeCaseText();
+
     private static ModbusRegisterBank Bank(string serial = TestSnapshots.X1Serial, ushort protocolVersion = 7)
         => new ModbusRegisterBank()
             .SetHoldingText(HoldingRegisters.SeriesNumber, serial)
@@ -46,7 +50,7 @@ public partial class RegisterCatalogTests
         {
             SnakeCase().IsMatch(value.Key).Should().BeTrue("'{0}' is an MQTT key", value.Key);
             foreach (var text in value.Texts?.Values ?? [])
-                SnakeCase().IsMatch(text).Should().BeTrue("'{0}' is a state of {1}", text, value.Key);
+                SnakeCaseText().IsMatch(text).Should().BeTrue("'{0}' is a state of {1}", text, value.Key);
         }
     }
 
@@ -81,6 +85,22 @@ public partial class RegisterCatalogTests
             variants.Select(v => (v.Name, v.Quantity, v.IsText, v.Battery, v.Diagnostic, v.Setting)).Distinct()
                 .Should().HaveCount(1, "'{0}' is one entity whatever register it comes from", variants.Key);
         }
+    }
+
+    [Fact]
+    public void Given_The_Catalogue_Then_The_Registration_Codes_Are_Not_In_It()
+    {
+        // A registration code pairs the inverter with a cloud account: it is on no output.
+        RegisterCatalog.Values.Should().NotContain(v => v.Key.Contains("registration"));
+        RegisterCatalog.Values.Where(v => v.Kind is RegisterKind.Holding)
+            .Should().NotContain(v => v.Address < 0xAF && v.Field.End > 0xAA, "holding 0xAA to 0xAE is the registration code");
+    }
+
+    [Fact]
+    public void Given_The_Catalogue_Then_Settings_Are_Holding_Registers_And_Measurements_Input_Registers()
+    {
+        foreach (var value in RegisterCatalog.Values)
+            value.Kind.Should().Be(value.Setting ? RegisterKind.Holding : RegisterKind.Input, "that is where {0} is read", value.Key);
     }
 
     // ---- Reading ----------------------------------------------------------------------------
@@ -201,6 +221,108 @@ public partial class RegisterCatalogTests
         snapshot.Readings["yield_energy_today"].Number.Should().Be(1.2);
     }
 
+    [Fact]
+    public async Task Given_The_Settings_Of_A_Real_Inverter_Should_Decode_Them()
+    {
+        // Arrange — holding registers as an X1-Hybrid-G4 answered on 2026-12-23
+        var bank = Bank()
+            .SetHoldingText(0x07, "Solax         ")
+            .SetHolding(0x7D, 18).SetHolding(0x83, 15)
+            .SetHolding(0x85, 40, 33, 11, 23, 12, 26)
+            .SetHolding(0x8C, 0).SetHolding(0x8D, 1)
+            .SetHolding(0x90, 300).SetHolding(0x91, 300)
+            .SetHolding(0x93, 0x0A00).SetHolding(0x94, 30).SetHolding(0x95, 0x640A).SetHolding(0x96, 0x321E)
+            .SetHolding(0x97, 0x0000).SetHolding(0x9A, 0x3B17)
+            .SetHolding(0xB5, 60000).SetHolding(0xB6, 60000).SetHolding(0xB8, 10).SetHolding(0xB9, 0)
+            .SetHolding(0xBA, 3000).SetHolding(0xD7, 100)
+            .SetHolding(0x105, 1).SetHolding(0x108, 1).SetHolding(0x115, 0).SetHolding(0x117, 276);
+
+        // Act
+        var readings = (await ReadAsync(bank)).Readings!;
+
+        // Assert
+        readings["manufacturer"].Text.Should().Be("Solax");
+        readings["model_number"].Text.Should().BeEmpty("this inverter leaves it blank");
+        readings["firmware_dsp_minor"].Number.Should().Be(18);
+        readings["firmware_arm_minor"].Number.Should().Be(15);
+        readings["modbus_protocol_version"].Number.Should().Be(7);
+        readings["inverter_clock"].Text.Should().Be("2026-12-23 11:33");
+        readings["manual_mode"].Text.Should().Be("stop_charge_and_discharge");
+        readings["battery_type"].Text.Should().Be("lithium");
+        readings["battery_charge_max_current"].Number.Should().Be(30);
+        readings["self_use_discharge_min_soc"].Number.Should().Be(10, "the high byte of 0x93");
+        readings["self_use_night_charge"].Text.Should().Be("disabled", "the low byte of 0x93");
+        readings["self_use_night_charge_upper_soc"].Number.Should().Be(30);
+        readings["feed_in_night_charge_upper_soc"].Number.Should().Be(100);
+        readings["feed_in_discharge_min_soc"].Number.Should().Be(10);
+        readings["backup_night_charge_upper_soc"].Number.Should().Be(50);
+        readings["backup_discharge_min_soc"].Number.Should().Be(30);
+        readings["charge_start_1"].Text.Should().Be("00:00");
+        readings["discharge_end_1"].Text.Should().Be("23:59");
+        readings["export_control_user_limit"].Number.Should().Be(60000);
+        readings["eps_min_soc"].Number.Should().Be(10);
+        readings["eps_frequency_setting"].Text.Should().Be("50_hz");
+        readings["rated_power"].Number.Should().Be(3000);
+        readings["main_breaker_current_limit"].Number.Should().Be(100);
+        readings["machine_type"].Text.Should().Be("x1");
+        readings["meter_function"].Text.Should().Be("enabled");
+        readings["ct_meter_setting"].Text.Should().Be("meter");
+        readings["fvrt_voltage_upper"].Number.Should().Be(276);
+    }
+
+    [Fact]
+    public async Task Given_An_Old_Protocol_Version_Should_Not_Read_The_Settings_That_Firmware_Does_Not_Have()
+    {
+        // On protocol 7 the holding registers from 0x138 on mirror the input registers.
+        var bank = Bank(protocolVersion: 7).SetHolding(0x154, 9);
+
+        var readings = (await ReadAsync(bank)).Readings!;
+
+        readings.Keys.Should().NotContain(k => k.StartsWith("generator_") || k.StartsWith("peak_shaving_"));
+        readings.Should().ContainKey("mppt_setting");
+        bank.Requests.Should().NotContain(r => r.Kind == RegisterKind.Holding && r.End > 0x122);
+    }
+
+    [Fact]
+    public async Task Given_Protocol_100_Should_Read_Generator_And_Peak_Shaving_Settings()
+    {
+        var bank = Bank(protocolVersion: 100)
+            .SetHolding(0x131, 2).SetHolding(0x143, 120).SetHolding(0x14F, 0x1E11).SetHolding(0x153, 2500);
+
+        var readings = (await ReadAsync(bank)).Readings!;
+
+        readings["generator_control"].Text.Should().Be("dry_contact");
+        readings["generator_max_run_time"].Number.Should().Be(120);
+        readings["peak_shaving_discharge_start_1"].Text.Should().Be("17:30");
+        readings["peak_shaving_discharge_limit_1"].Number.Should().Be(2500);
+        readings.Should().NotContainKey("mppt_setting");
+    }
+
+    [Fact]
+    public async Task Given_A_Three_Phase_Inverter_Should_Scale_The_Export_Limit_By_Ten()
+    {
+        var single = (await ReadAsync(Bank().SetHolding(0xB6, 500))).Readings!;
+        var three = (await ReadAsync(Bank(TestSnapshots.X3Serial).SetHolding(0xB6, 500))).Readings!;
+
+        single["export_control_user_limit"].Number.Should().Be(500);
+        three["export_control_user_limit"].Number.Should().Be(5000);
+        single.Should().NotContainKey("phase_power_balance");
+        three.Should().ContainKey("phase_power_balance");
+    }
+
+    [Fact]
+    public async Task Given_The_Whole_Catalogue_Should_Still_Need_Only_A_Handful_Of_Requests()
+    {
+        var old = Bank(protocolVersion: 7);
+        var current = Bank(TestSnapshots.X3Serial, protocolVersion: 100);
+
+        await ReadAsync(old);
+        await ReadAsync(current);
+
+        old.Requests.Should().HaveCountLessThanOrEqualTo(14, "that is {0}", string.Join(", ", old.Requests));
+        current.Requests.Should().HaveCountLessThanOrEqualTo(18, "that is {0}", string.Join(", ", current.Requests));
+    }
+
     // ---- MQTT -------------------------------------------------------------------------------
 
     private static InverterSnapshot WithReadings(params (string Key, InverterReading Reading)[] readings)
@@ -286,6 +408,46 @@ public partial class RegisterCatalogTests
               "value_template": "{{ value_json.bms_connect_state }}", "entity_category": "diagnostic" }
             """)).Should().BeTrue("but was {0}", components["bms_connect_state"]);
         components.Select(c => c.Key).Should().NotContain("yield_energy_total", "the inverter did not deliver it");
+    }
+
+    [Fact]
+    public void Given_Settings_Then_Discovery_Announces_Them_Diagnostic_Without_Statistics_Or_Command()
+    {
+        // Arrange
+        var capabilities = new MqttCapabilities(HasBattery: true, HasSecondPvString: true, IsThreePhase: false, ControlAllowed: true)
+        {
+            Readings = MqttReadingKeys.Of(RegisterCatalog.Values.Select(v => v.Key))
+        };
+        var builder = new MqttDiscoveryBuilder(
+            Microsoft.Extensions.Options.Options.Create(new MqttOptions()),
+            Microsoft.Extensions.Options.Options.Create(new InverterOptions()),
+            new HubVersion("2.0.0"));
+
+        // Act
+        var payload = builder.Build(new("SN", "X1-Hybrid-G4"), capabilities);
+        var components = JsonNode.Parse(payload)!["cmps"]!.AsObject();
+
+        // Assert
+        JsonNode.DeepEquals(components["self_use_discharge_min_soc"], JsonNode.Parse("""
+            { "p": "sensor", "unique_id": "solaxhub_inverter_self_use_discharge_min_soc", "name": "Self use minimum SOC",
+              "unit_of_measurement": "%",
+              "value_template": "{{ value_json.self_use_discharge_min_soc }}", "entity_category": "diagnostic" }
+            """)).Should().BeTrue("but was {0}", components["self_use_discharge_min_soc"]);
+        JsonNode.DeepEquals(components["charge_start_1"], JsonNode.Parse("""
+            { "p": "sensor", "unique_id": "solaxhub_inverter_charge_start_1", "name": "Forced charge start 1",
+              "value_template": "{{ value_json.charge_start_1 }}", "entity_category": "diagnostic" }
+            """)).Should().BeTrue("but was {0}", components["charge_start_1"]);
+
+        foreach (var setting in RegisterCatalog.Values.Where(v => v.Setting))
+        {
+            var component = components[setting.Key]!.AsObject();
+            component["p"]!.GetValue<string>().Should().Be("sensor");
+            component["entity_category"]!.GetValue<string>().Should().Be("diagnostic");
+            component.Select(c => c.Key).Should().NotContain(["command_topic", "state_class"], "{0} is a setting, read-only", setting.Key);
+        }
+
+        // Everything at once is the largest discovery message there can be.
+        System.Text.Encoding.UTF8.GetByteCount(payload).Should().BeLessThan(128 * 1024);
         components.Where(c => c.Value!["command_topic"] is not null).Select(c => c.Key)
             .Should().BeEquivalentTo(MqttEntityCatalog.PowerControlMode, MqttEntityCatalog.PowerControlPowerTarget, MqttEntityCatalog.UseMode);
     }

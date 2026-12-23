@@ -201,7 +201,7 @@ The state is published when it differs from the last one sent, at most once per 
 
 `<TopicPrefix>/inverter/state` is one flat JSON object. Keys are `snake_case`; numbers are JSON numbers; a value the hub does not know is `null`, never `0`. The four enumerations of the first table are published twice: as text in `<name>` (for example `"self_use"`) and as the inverter's own register value in `<name>_code`. A key is only there when the installation has it ("When").
 
-In Home Assistant every key is one entity, and every entity is enabled. The technical ones (temperatures, lock state, fault flag and codes, every `_code`, limits and states of the battery management, the remote control read-backs) are marked as diagnostic, so Home Assistant lists them under "Diagnostic" on the device page.
+In Home Assistant every key is one entity, and every entity is enabled. The technical ones (temperatures, lock state, fault flag and codes, every `_code`, limits and states of the battery management, the remote control read-backs) are marked as diagnostic, so Home Assistant lists them under "Diagnostic" on the device page; so is every setting. On one device that makes about 170 entities for a single-phase inverter with older firmware and up to about 290 for a three-phase one with current firmware; the discovery message is 40 to 70 kB.
 
 <!-- mqtt-keys:start -->
 
@@ -261,6 +261,8 @@ In Home Assistant every key is one entity, and every entity is enabled. The tech
 | `power_control_mode_code` | number | register value behind `power_control_mode` | always |
 
 The register catalogue: every other value of the Gen4 hybrid register map, read-only. "Register" is where the hub reads it.
+
+Measurements and states:
 
 | Key | Unit | Meaning | Register | When |
 |---|---|---|---|---|
@@ -360,6 +362,152 @@ The register catalogue: every other value of the Gen4 hybrid register map, read-
 | `grid_meter_current_l2` | A | grid current at the meter L2 | input 0xCF | three-phase, protocol 100 and up |
 | `grid_meter_current_l3` | A | grid current at the meter L3 | input 0xD0 | three-phase, protocol 100 and up |
 
+Settings and identity, read back from the inverter. They cannot be changed over MQTT: that stays with the Solax app.
+
+| Key | Unit | Meaning | Register | When |
+|---|---|---|---|---|
+| `manufacturer` | text | manufacturer | holding 0x07 | always |
+| `model_number` | text | model number | holding 0x0E | always |
+| `rated_power` | W | rated power | holding 0xBA | always |
+| `machine_type` | text | machine type: `x1`, `x3` | holding 0x105 | always |
+| `machine_style` | text | machine style: `hybrid`, `fit` | holding 0x107 | always |
+| `inverter_id` | number | inverter id | holding 0x15 | always |
+| `modbus_protocol_version` | number | modbus protocol version | holding 0x82 | always |
+| `firmware_dsp` | number | DSP firmware version | holding 0x7B | protocol 100 and up |
+| `firmware_arm` | number | ARM firmware version | holding 0x7C | protocol 100 and up |
+| `firmware_dsp_major` | number | DSP firmware major version | holding 0x7F | always |
+| `firmware_dsp_minor` | number | DSP firmware minor version | holding 0x7D | always |
+| `firmware_arm_major` | number | ARM firmware major version | holding 0x80 | always |
+| `firmware_arm_minor` | number | ARM firmware minor version | holding 0x83 | always |
+| `dsp_hardware_version` | number | DSP hardware version | holding 0x7E | always |
+| `bootloader_version` | number | bootloader version | holding 0x84 | always |
+| `inverter_clock` | text | inverter clock, `YYYY-MM-DD HH:MM` | holding 0x85 | always |
+| `language` | text | language: `english`, `deutsch`, `francais`, `polskie`, `espanol`, `portugues`, `italiano`, `ukrainian` | holding 0xBB | always |
+| `manual_mode` | text | manual mode: `stop_charge_and_discharge`, `force_charge`, `force_discharge` | holding 0x8C | always |
+| `self_use_discharge_min_soc` | % | self use minimum SOC | holding 0x93 | battery |
+| `self_use_night_charge` | text | self use charge from grid: `disabled`, `enabled` | holding 0x93 | battery |
+| `self_use_night_charge_upper_soc` | % | self use charge from grid up to SOC | holding 0x94 | battery |
+| `self_use_backup` | number | self use backup | holding 0x11E | battery |
+| `self_use_backup_soc` | % | self use backup SOC | holding 0x11F | battery |
+| `feed_in_discharge_min_soc` | % | feed-in priority minimum SOC | holding 0x95 | battery |
+| `feed_in_night_charge_upper_soc` | % | feed-in priority charge from grid up to SOC | holding 0x95 | battery |
+| `backup_discharge_min_soc` | % | backup minimum SOC | holding 0x96 | battery |
+| `backup_night_charge_upper_soc` | % | backup charge from grid up to SOC | holding 0x96 | battery |
+| `charge_start_1` | text | forced charge start 1, `HH:MM` | holding 0x97 | battery |
+| `charge_end_1` | text | forced charge end 1, `HH:MM` | holding 0x98 | battery |
+| `discharge_start_1` | text | allowed discharge start 1, `HH:MM` | holding 0x99 | battery |
+| `discharge_end_1` | text | allowed discharge end 1, `HH:MM` | holding 0x9A | battery |
+| `charge_discharge_period_2` | text | charge and discharge period 2: `disabled`, `enabled` | holding 0x9B | battery |
+| `charge_start_2` | text | forced charge start 2, `HH:MM` | holding 0x9C | battery |
+| `charge_end_2` | text | forced charge end 2, `HH:MM` | holding 0x9D | battery |
+| `discharge_start_2` | text | allowed discharge start 2, `HH:MM` | holding 0x9E | battery |
+| `discharge_end_2` | text | allowed discharge end 2, `HH:MM` | holding 0x9F | battery |
+| `battery_type` | text | battery type: `lead_acid`, `lithium` | holding 0x8D | battery |
+| `battery_charge_max_current` | A | battery charge current limit | holding 0x90 | battery |
+| `battery_discharge_max_current` | A | battery discharge current limit | holding 0x91 | battery |
+| `battery_charge_upper_soc` | % | battery charge upper SOC | holding 0x10E | battery |
+| `battery_charge_float_voltage` | V | battery charge float voltage | holding 0x8E | battery |
+| `battery_discharge_cut_off_voltage` | V | battery discharge cut-off voltage | holding 0x8F | battery |
+| `discharge_cut_off_voltage_grid_mode` | V | battery discharge cut-off voltage on grid | holding 0x113 | battery |
+| `discharge_cut_off_point_different` | number | different discharge cut-off points | holding 0x111 | battery |
+| `extend_bms_setting` | number | extended BMS setting | holding 0xA2 | battery |
+| `battery_heating` | number | battery heating | holding 0xA3 | battery |
+| `battery_heating_start_1` | text | battery heating start 1, `HH:MM` | holding 0xA4 | battery |
+| `battery_heating_end_1` | text | battery heating end 1, `HH:MM` | holding 0xA5 | battery |
+| `battery_heating_start_2` | text | battery heating start 2, `HH:MM` | holding 0xA6 | battery |
+| `battery_heating_end_2` | text | battery heating end 2, `HH:MM` | holding 0xA7 | battery |
+| `battery_to_ev_charger` | number | battery to EV charger | holding 0x10F | battery |
+| `safety_code` | number | safety code | holding 0x1D | always |
+| `export_control_factory_limit` | W | export control factory limit | holding 0xB5 | always |
+| `export_control_user_limit` | W | export control user limit | holding 0xB6 | always |
+| `main_breaker_current_limit` | A | main breaker current limit | holding 0xD7 | always |
+| `grid_power_bias` | text | grid power bias: `disabled`, `grid`, `inverter` | holding 0xB2 | always |
+| `bias_power` | W | bias power | holding 0x5D | protocol 100 and up |
+| `meter_function` | text | meter function: `disabled`, `enabled` | holding 0x108 | always |
+| `ct_meter_setting` | text | meter or CT: `meter`, `ct` | holding 0x115 | always |
+| `ct_type` | text | CT type: `100a`, `200a` | holding 0x103 | always |
+| `fast_ct_check` | number | fast CT check | holding 0xB3 | always |
+| `meter_1_id` | number | meter 1 id | holding 0x109 | always |
+| `meter_2_id` | number | meter 2 id | holding 0x10A | always |
+| `meter_1_direction` | text | meter 1 direction: `positive`, `negative` | holding 0x10B | always |
+| `meter_2_direction` | text | meter 2 direction: `positive`, `negative` | holding 0x10C | always |
+| `drm_function` | text | DRM function: `disabled`, `enabled` | holding 0x102 | always |
+| `fvrt_function` | text | FVRT function: `disabled`, `enabled` | holding 0x116 | always |
+| `fvrt_voltage_upper` | V | FVRT upper voltage | holding 0x117 | always |
+| `fvrt_voltage_lower` | V | FVRT lower voltage | holding 0x118 | always |
+| `micro_grid` | text | micro grid: `disabled`, `enabled` | holding 0x11D | always |
+| `phase_power_balance` | number | phase power balance | holding 0x106 | three-phase |
+| `max_pv_output_power` | W | maximum PV output power | holding 0x5A | protocol 100 and up |
+| `mppt_setting` | number | MPPT setting | holding 0xBC | protocol up to 99 |
+| `pv_connection_mode` | number | PV connection mode | holding 0x11B | always |
+| `shadow_fix_pv1` | text | shadow fix PV 1: `off`, `low`, `middle`, `high` | holding 0x104 | always |
+| `shadow_fix_pv2` | text | shadow fix PV 2: `off`, `low`, `middle`, `high` | holding 0x114 | always |
+| `eps_min_soc` | % | EPS minimum SOC | holding 0xB8 | always |
+| `eps_restart_soc` | % | EPS restart SOC | holding 0xA0 | always |
+| `eps_frequency_setting` | text | EPS frequency setting: `50_hz`, `60_hz` | holding 0xB9 | always |
+| `eps_mute` | number | EPS mute | holding 0xB7 | always |
+| `matebox` | text | matebox: `disabled`, `enabled` | holding 0x1E | always |
+| `hot_standby` | number | hot standby | holding 0xA1 | always |
+| `vpp_exit_idle` | number | VPP exit idle | holding 0xB4 | always |
+| `shut_down` | text | shut down: `disabled`, `enabled` | holding 0x11C | always |
+| `lease_mode` | number | lease mode | holding 0x120 | always |
+| `device_lock` | number | device lock | holding 0x121 | always |
+| `manual_mode_control` | number | manual mode control | holding 0x122 | protocol 100 and up |
+| `feed_in_on_power` | number | load management feed-in on power | holding 0x123 | protocol 100 and up |
+| `switch_on_soc` | % | load management switch on SOC | holding 0x124 | protocol 100 and up |
+| `consume_off_power` | number | load management consume off power | holding 0x125 | protocol 100 and up |
+| `switch_off_soc` | % | load management switch off SOC | holding 0x126 | protocol 100 and up |
+| `minimum_per_on_signal` | number | load management minimum per on signal | holding 0x127 | protocol 100 and up |
+| `maximum_per_day_on` | number | load management maximum per day on | holding 0x128 | protocol 100 and up |
+| `schedule` | number | load management schedule | holding 0x129 | protocol 100 and up |
+| `work_start_time_1` | text | load management work start 1, `HH:MM` | holding 0x12A | protocol 100 and up |
+| `work_end_time_1` | text | load management work end 1, `HH:MM` | holding 0x12B | protocol 100 and up |
+| `work_start_time_2` | text | load management work start 2, `HH:MM` | holding 0x12C | protocol 100 and up |
+| `work_end_time_2` | text | load management work end 2, `HH:MM` | holding 0x12D | protocol 100 and up |
+| `work_mode` | text | load management work mode: `disabled`, `manual`, `smart_save` | holding 0x12E | protocol 100 and up |
+| `dry_contact_mode` | text | dry contact mode: `load_management`, `generator_control` | holding 0x12F | protocol 100 and up |
+| `parallel_setting` | text | parallel setting: `free`, `master`, `slave` | holding 0x130 | protocol 100 and up |
+| `generator_control` | text | generator control: `disabled`, `ats_control`, `dry_contact` | holding 0x131 | protocol 100 and up |
+| `generator_max_charge` | number | generator maximum charge | holding 0x132 | protocol 100 and up |
+| `generator_start_method` | text | generator start method: `reference_soc`, `immediately` | holding 0x140 | protocol 100 and up |
+| `generator_switch_on_soc` | % | generator switch on SOC | holding 0x141 | protocol 100 and up |
+| `generator_switch_off_soc` | % | generator switch off SOC | holding 0x142 | protocol 100 and up |
+| `generator_max_run_time` | min | generator maximum run time | holding 0x143 | protocol 100 and up |
+| `generator_min_rest_time` | min | generator minimum rest time | holding 0x145 | protocol 100 and up |
+| `generator_start_time_1` | text | generator start 1, `HH:MM` | holding 0x146 | protocol 100 and up |
+| `generator_stop_time_1` | text | generator stop 1, `HH:MM` | holding 0x147 | protocol 100 and up |
+| `generator_min_power` | number | generator minimum power | holding 0x148 | protocol 100 and up |
+| `generator_charge_start_1` | text | generator charge start 1, `HH:MM` | holding 0x162 | protocol 100 and up |
+| `generator_charge_stop_1` | text | generator charge stop 1, `HH:MM` | holding 0x163 | protocol 100 and up |
+| `generator_discharge_start_1` | text | generator discharge start 1, `HH:MM` | holding 0x164 | protocol 100 and up |
+| `generator_discharge_stop_1` | text | generator discharge stop 1, `HH:MM` | holding 0x165 | protocol 100 and up |
+| `generator_time_2` | number | generator period 2 | holding 0x166 | protocol 100 and up |
+| `generator_charge_start_2` | text | generator charge start 2, `HH:MM` | holding 0x167 | protocol 100 and up |
+| `generator_charge_stop_2` | text | generator charge stop 2, `HH:MM` | holding 0x168 | protocol 100 and up |
+| `generator_discharge_start_2` | text | generator discharge start 2, `HH:MM` | holding 0x169 | protocol 100 and up |
+| `generator_discharge_stop_2` | text | generator discharge stop 2, `HH:MM` | holding 0x16A | protocol 100 and up |
+| `generator_charge` | number | generator charge | holding 0x16B | protocol 100 and up |
+| `generator_charge_soc` | % | generator charge SOC | holding 0x16C | protocol 100 and up |
+| `peak_shaving_discharge_start_1` | text | peak shaving discharge start 1, `HH:MM` | holding 0x14F | protocol 100 and up |
+| `peak_shaving_discharge_stop_1` | text | peak shaving discharge stop 1, `HH:MM` | holding 0x150 | protocol 100 and up |
+| `peak_shaving_discharge_start_2` | text | peak shaving discharge start 2, `HH:MM` | holding 0x151 | protocol 100 and up |
+| `peak_shaving_discharge_stop_2` | text | peak shaving discharge stop 2, `HH:MM` | holding 0x152 | protocol 100 and up |
+| `peak_shaving_discharge_limit_1` | W | peak shaving discharge limit 1 | holding 0x153 | protocol 100 and up |
+| `peak_shaving_discharge_limit_2` | W | peak shaving discharge limit 2 | holding 0x154 | protocol 100 and up |
+| `peak_shaving_charge_from_grid` | number | peak shaving charge from grid | holding 0x155 | protocol 100 and up |
+| `peak_shaving_charge_limit` | W | peak shaving charge limit | holding 0x156 | protocol 100 and up |
+| `peak_shaving_max_soc` | % | peak shaving maximum SOC | holding 0x157 | protocol 100 and up |
+| `peak_shaving_reserved_soc` | % | peak shaving reserved SOC | holding 0x158 | protocol 100 and up |
+| `ev_charger_address` | number | EV charger address | holding 0x15C | protocol 100 and up |
+| `adapt_box_g2_address` | number | adapter box G2 address | holding 0x15E | protocol 100 and up |
+| `ct_cycle_detection` | number | CT cycle detection | holding 0x160 | protocol 100 and up |
+| `eps_mode_without_battery` | number | EPS mode without battery | holding 0x161 | protocol 100 and up |
+| `power_control_readback_mode` | number | power control read-back mode | holding 0x1A0 | protocol 100 and up |
+| `power_control_pv_power_limit` | W | power control PV power limit | holding 0x1A2 | protocol 100 and up |
+| `power_control_battery_power_target` | W | power control battery power target | holding 0x1A4 | protocol 100 and up |
+| `power_control_timeout` | s | power control timeout | holding 0x1A6 | protocol 100 and up |
+| `power_control_next_motion` | number | power control next motion | holding 0x1A7 | protocol 100 and up |
+
 <!-- mqtt-keys:end -->
 
 - "When": `battery` and `two PV strings` follow `InverterOptions`; single-phase or three-phase and "recognised model" follow the serial number the inverter reports. Recognised models are X1-Hybrid-G4 and X3-Hybrid-G4. Another model gets every measurement but no commands.
@@ -370,6 +518,8 @@ The register catalogue: every other value of the Gen4 hybrid register map, read-
   - A register the firmware refuses is left out (see "How a poll works").
   - Things the installation does not use (a second meter, EPS) are offered all the same and read 0.
 - A text of the register catalogue is published once, without a `_code` twin. A register value that has no text is published as its number, as text (`"7"`).
+- Settings: a time is `HH:MM`, an on/off or named setting is a text, a setting the register map has no names for is its number (`safety_code`, `hot_standby`, `battery_heating` and others). `inverter_clock` is published to the minute. The registration code is not published.
+- Settings of things the installation does not have (generator, peak shaving, load management) are offered too, with whatever the inverter holds for them.
 - The register catalogue was checked against one inverter, an X1-Hybrid-G4 3.0 with protocol version 7. The addresses, widths and scales come from the [homeassistant-solax-modbus](https://github.com/wills106/homeassistant-solax-modbus) project (Apache-2.0); what that inverter answered agreed with them wherever it fills the register.
 - `yield_energy_*` is what the inverter delivered on its AC side; `solar_energy_*` is what the panels produced.
 - `battery_temperature` is read from input register 0x18 since version 1.6.0. Before, it came from a register that reads 0 on an X1-Hybrid-G4.
