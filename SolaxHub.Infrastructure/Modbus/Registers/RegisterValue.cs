@@ -137,7 +137,11 @@ internal sealed record RegisterValue(
     public InverterReading Decode(RegisterImage image, bool threePhase)
     {
         if (Encoding is RegisterEncoding.Text)
-            return InverterReading.Of(image.Ascii(Kind, Address, TextRegisters).Trim('\0', ' '));
+        {
+            // Registers the inverter leaves blank are no text: null, not "".
+            var text = image.Ascii(Kind, Address, TextRegisters).Trim('\0', ' ');
+            return InverterReading.Of(text.Length > 0 ? text : null);
+        }
 
         if (Encoding is RegisterEncoding.Clock)
             return InverterReading.Of(ClockOf(image));

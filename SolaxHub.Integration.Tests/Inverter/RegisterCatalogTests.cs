@@ -242,7 +242,7 @@ public partial class RegisterCatalogTests
 
         // Assert
         readings["manufacturer"].Text.Should().Be("Solax");
-        readings["model_number"].Text.Should().BeEmpty("this inverter leaves it blank");
+        readings["model_number"].Text.Should().BeNull("this inverter leaves it blank");
         readings["firmware_dsp_minor"].Number.Should().Be(18);
         readings["firmware_arm_minor"].Number.Should().Be(15);
         readings["modbus_protocol_version"].Number.Should().Be(7);
