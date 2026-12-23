@@ -48,7 +48,7 @@ public class MqttStateBuilderTests
             "\"pv_current2\":4.5," +
             "\"battery_voltage\":110.8," +
             "\"battery_current\":-11.1," +
-            "\"battery_temperature\":25.3," +
+            "\"battery_temperature\":25," +
             "\"grid_voltage\":234," +
             "\"grid_current\":8.7," +
             "\"grid_frequency\":50.01," +

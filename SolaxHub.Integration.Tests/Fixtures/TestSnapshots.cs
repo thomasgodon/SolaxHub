@@ -18,7 +18,7 @@ internal static class TestSnapshots
         LockState: LockState.UnlockedAdvanced,
         PowerControlMode: PowerControlMode.Disabled,
         Battery: new BatteryState(Power: -1234, Capacity: 87, OutputToday: 1.2, InputToday: 3.4, OutputTotal: 6525.4, InputTotal: 7612.9,
-            Voltage: 1108, Current: -111, Temperature: 253),
+            Voltage: 1108, Current: -111, Temperature: 25),
         Solar: new SolarState(Voltage1: 3600, Current1: 123, Power1: 2500, EnergyToday: 12.3, EnergyTotal: 10738.7,
             Voltage2: 3200, Current2: 45, Power2: 1500),
         Grid: new GridState(FeedInPower: -250, FeedInEnergy: 100.25, ConsumeEnergy: 1000.5, Frequency: 5001, Current: 87),

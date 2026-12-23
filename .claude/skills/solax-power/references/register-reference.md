@@ -32,9 +32,9 @@ For DataHub register formula → `references/connectivity.md`
 | 0x14 | 20 | Battery Voltage | S16 | V | /10 (Gen3+); /100 (Gen2) | |
 | 0x15 | 21 | Battery Current | S16 | A | /10 (Gen3+), /100 (Gen2) | Positive=charging |
 | 0x16 | 22 | Battery Power | S16 | W | 1 | Positive=charging, Negative=discharging |
-| 0x17 | 23 | Charger Board Temperature | S16 | C | 1 | |
-| 0x18 | 24 | Charger Battery Temperature | S16 | C | 1 | |
-| 0x19 | 25 | Charger Boost Temperature | S16 | C | 1 | |
+| 0x17 | 23 | BMS Connect State | U16 | enum | 1 | 0=Disconnected, 1=Connected. Verified on X1-Hybrid-G4 (earlier editions: "Charger Board Temperature") |
+| 0x18 | 24 | Battery Temperature | S16 | C | 1 | Verified on X1-Hybrid-G4: this is the battery temperature to use |
+| 0x19 | 25 | BDC Status | U16 | enum | 1 | 0=Discharge, 1=Charge, 2=Stop (community map; earlier editions: "Charger Boost Temperature") |
 | 0x1C | 28 | Battery SOC | U16 | % | 1 | 0-100 |
 | 0x1D-0x1E | 29-30 | Battery Energy Discharged Total | U32 | kWh | /10 | Swapped word order (0x1D = LSB). Reading only 0x1D as U16 wraps at 6553.5 kWh |
 | 0x1F | 31 | BMS Warning Code | U16 | code | 1 | |
@@ -52,9 +52,9 @@ For DataHub register formula → `references/connectivity.md`
 | 0x4E | 78 | EPS VA Power | U16 | VA | 1 | |
 | 0x4F | 79 | EPS Frequency | U16 | Hz | /100 | |
 | 0x50 | 80 | Energy Today (Yield) | U16 | kWh | /10 | |
-| 0x52-0x53 | 82-83 | Energy Total (Yield) | U32 | MWh | /1000 | |
+| 0x52-0x53 | 82-83 | Energy Total (Yield) | U32 | kWh | /10 | Verified on X1-Hybrid-G4 (120224 = 12022.4 kWh); "MWh /1000" applies to Gen2 |
 | 0x54 | 84 | Lock State | U16 | enum | 1 | 0=Locked, 1=Unlocked, 2=Advanced |
-| 0x55 | 85 | Battery Temperature | U16 | C | /10 | |
+| 0x55 | 85 | Battery Temperature | U16 | C | /10 | Reads 0 on an X1-Hybrid-G4 (protocol version 7): use 0x18 |
 | 0x6B | 107 | Grid Current Phase R | S16 | A | /10 | X3 only |
 | 0x6C | 108 | Grid Power Phase R | S16 | W | 1 | X3 only |
 | 0x6F | 111 | Grid Current Phase S | S16 | A | /10 | X3 only |
@@ -64,11 +64,13 @@ For DataHub register formula → `references/connectivity.md`
 | 0x8A-0x8B | 138-139 | (not the use mode) | | | | Earlier editions of this table listed 0x8B as "Solar Charger Use Mode". On an X1-Hybrid-G4 it stays 0 through a mode change (checked 2026-12-23); the use mode reads back at **holding** 0x8B. The community Gen4 map has an EPS runtime counter (S32) here |
 | 0x94-0x95 | 148-149 | Solar Energy Total | U32 | kWh | /10 | |
 | 0x96 | 150 | Solar Energy Today | U16 | kWh | /10 | |
-| 0x98 | 152 | Feed-In Energy Today | U16 | kWh | /100 | |
-| 0x9A | 154 | Consumed Energy Today | U16 | kWh | /100 | |
-| 0xAF | 175 | Registration Code | STR | ASCII | 5 words | 10 characters |
+| 0x98-0x99 | 152-153 | Feed-In Energy Today | U32 | kWh | /100 | |
+| 0x9A-0x9B | 154-155 | Consumed Energy Today | U32 | kWh | /100 | |
+| 0xAF | 175 | Registration Code | STR | ASCII | 5 words | 10 characters. Not there on an X1-Hybrid-G4: its registration code is in **holding** 0xAA-0xAE |
 | 0xBE | 190 | Radiator Temperature | S16 | C | 1 | |
 | 0x100 | 256 | Modbus Power Control Status | U16 | enum | 1 | Current VPP mode active |
+
+Checked against a real X1-Hybrid-G4 3.0 (Modbus protocol version 7, holding 0x82) on 2026-12-23. The full Gen4 map the SolaxHub project reads, with what that inverter answered, is `SolaxHub.Infrastructure/Modbus/Registers/RegisterCatalog.cs`. Firmware with a protocol version below 100 leaves newer registers at 0 (for example 0xBF state of health, 0xC8-0xCD grid values at the meter), and its holding registers from 0x138 on mirror the input registers.
 
 ---
 

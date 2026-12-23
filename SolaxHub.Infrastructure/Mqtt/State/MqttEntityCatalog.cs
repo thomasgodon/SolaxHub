@@ -1,5 +1,6 @@
 using SolaxHub.Application.Inverter;
 using SolaxHub.Domain.Inverter;
+using SolaxHub.Infrastructure.Modbus.Registers;
 
 namespace SolaxHub.Infrastructure.Mqtt.State;
 
@@ -121,13 +122,16 @@ internal static class MqttEntityCatalog
         Code("lock_state_code", "Lock state code", MqttCondition.Always, c => c.Inverter.LockStateCode),
         Code("use_mode_code", "Use mode code", MqttCondition.Always, c => c.Inverter.UseModeCode),
         Code("power_control_mode_code", "Power control mode code", MqttCondition.Always, c => (int)c.Inverter.PowerControlMode),
+
+        // ---- The register catalogue: every other measurement and setting, read-only ----------
+        .. RegisterCatalog.Values.DistinctBy(v => v.Key).Select(FromRegister),
     ];
 
     private static readonly Dictionary<string, MqttEntity> ByKey = Entities.ToDictionary(e => e.Key, StringComparer.Ordinal);
 
     /// <summary>The entities this installation has, in catalogue order.</summary>
     public static IEnumerable<MqttEntity> For(MqttCapabilities capabilities)
-        => Entities.Where(e => capabilities.Has(e.Condition));
+        => Entities.Where(capabilities.Offers);
 
     public static MqttEntity? Find(string key) => ByKey.GetValueOrDefault(key);
 
@@ -175,6 +179,65 @@ internal static class MqttEntityCatalog
         {
             Diagnostic = true
         };
+
+    /// <summary>
+    /// A value of the register catalogue as a read-only sensor. Announced only when the inverter
+    /// delivers the register; an enumeration is a plain text sensor, so a register value the
+    /// catalogue has no name for can be shown as its number.
+    /// </summary>
+    private static MqttEntity FromRegister(RegisterValue register)
+    {
+        var (unit, deviceClass, stateClass) = Presentation(register);
+        return new MqttEntity(
+            register.Key,
+            MqttPlatform.Sensor,
+            register.Name,
+            register.Battery ? MqttCondition.Battery : MqttCondition.Always,
+            c => c.Inverter.Readings.TryGetValue(register.Key, out var reading)
+                ? reading.Number is { } number ? number : reading.Text
+                : null)
+        {
+            Unit = unit,
+            DeviceClass = deviceClass,
+            StateClass = stateClass,
+            Diagnostic = register.Diagnostic || register.Setting,
+            Reading = register.Key
+        };
+    }
+
+    /// <summary>Unit, device class and state class of a catalogue value.</summary>
+    private static (string? Unit, string? DeviceClass, string? StateClass) Presentation(RegisterValue register)
+    {
+        if (register.IsText)
+            return (null, null, null);
+
+        var (unit, deviceClass, stateClass) = Classes(register.Quantity);
+
+        // A setting changes when its owner changes it: nothing to keep statistics of.
+        return (unit, deviceClass, register.Setting ? null : stateClass);
+    }
+
+    private static (string? Unit, string? DeviceClass, string? StateClass) Classes(Quantity quantity)
+    {
+        return quantity switch
+        {
+            Quantity.Power => ("W", "power", Measurement),
+            Quantity.ApparentPower => ("VA", "apparent_power", Measurement),
+            Quantity.ReactivePower => ("var", "reactive_power", Measurement),
+            Quantity.Voltage => ("V", "voltage", Measurement),
+            Quantity.Current => ("A", "current", Measurement),
+            Quantity.Frequency => ("Hz", "frequency", Measurement),
+            Quantity.Temperature => ("°C", "temperature", Measurement),
+            Quantity.Energy => ("kWh", "energy", TotalIncreasing),
+            Quantity.StoredEnergy => ("Wh", "energy_storage", Measurement),
+            Quantity.Percent => ("%", null, Measurement),
+            Quantity.PowerFactor => ("%", "power_factor", Measurement),
+            Quantity.Hours => ("h", "duration", TotalIncreasing),
+            Quantity.Minutes => ("min", "duration", Measurement),
+            Quantity.Seconds => ("s", "duration", Measurement),
+            _ => (null, null, null)
+        };
+    }
 
     private static object? Eps(MqttStateContext context, Func<EpsState, object> value)
         => context.Inverter.Eps.HasOutput() ? value(context.Inverter.Eps) : null;

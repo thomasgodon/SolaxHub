@@ -17,6 +17,8 @@ internal static class InputRegisters
     public const ushort BatteryVoltage = 0x0014;
     public const ushort BatteryCurrent = 0x0015;
     public const ushort BatPowerCharge1 = 0x0016;
+    // Whole degrees, signed. 0x55, where one reference puts it, reads 0 on an X1-Hybrid-G4.
+    public const ushort BatteryTemperature = 0x0018;
     public const ushort BatteryCapacity = 0x001C;
     public const ushort OutputEnergyChargeTotal = 0x001D; // U32, 2 registers (0x1D LSB, 0x1E MSB)
     public const ushort BmsWarning = 0x001F;
@@ -34,7 +36,6 @@ internal static class InputRegisters
     public const ushort EpsPower = 0x004E;
     public const ushort EpsFrequency = 0x004F;
     public const ushort LockState = 0x0054;
-    public const ushort BatteryTemperature = 0x0055;
     public const ushort GridCurrentR = 0x006B;
     public const ushort GridPowerR = 0x006C;
     public const ushort GridCurrentS = 0x006F;

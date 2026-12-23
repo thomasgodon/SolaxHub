@@ -40,6 +40,12 @@ internal sealed record MqttEntity(
     /// <summary>The texts of an enumeration sensor, or the values a select offers.</summary>
     public MqttEnumeration? Enumeration { get; init; }
 
+    /// <summary>
+    /// The key of the register catalogue this entity shows. Such an entity is announced only when
+    /// the inverter delivers the register.
+    /// </summary>
+    public string? Reading { get; init; }
+
     /// <summary>True for the entities a controller can set.</summary>
     public bool IsCommand => Platform is MqttPlatform.Select or MqttPlatform.Number;
 }

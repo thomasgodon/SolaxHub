@@ -5,6 +5,9 @@ namespace SolaxHub.Domain.Inverter;
 
 public sealed class Inverter : AggregateRoot
 {
+    private static readonly IReadOnlyDictionary<string, InverterReading> NoReadings =
+        new Dictionary<string, InverterReading>();
+
     private Inverter() { }
 
     public static Inverter Create() => new();
@@ -34,6 +37,12 @@ public sealed class Inverter : AggregateRoot
 
     /// <summary>The edition of the register map the firmware speaks; null when the inverter does not say.</summary>
     public ushort? ModbusProtocolVersion { get; private set; }
+
+    /// <summary>
+    /// Every other value the inverter delivers, by key: measurements and settings that have no
+    /// property of their own. A key that is missing was not delivered by this inverter.
+    /// </summary>
+    public IReadOnlyDictionary<string, InverterReading> Readings { get; private set; } = NoReadings;
 
     /// <summary>The run-mode register as the inverter reports it (0 to 13); <see cref="Status"/> holds it plus 100.</summary>
     public int StatusCode => (int)Status - 100;
@@ -67,6 +76,7 @@ public sealed class Inverter : AggregateRoot
         UseModeCode = snapshot.UseModeCode;
         LockStateCode = snapshot.LockStateCode;
         ModbusProtocolVersion = snapshot.ModbusProtocolVersion;
+        Readings = snapshot.Readings ?? NoReadings;
 
         AddDomainEvent(new InverterDataRefreshed(this));
     }

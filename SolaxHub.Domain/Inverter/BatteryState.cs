@@ -9,5 +9,5 @@ public record BatteryState(
     double InputTotal,     // kWh
     short Voltage = 0,     // 0.1V units (Gen3/Gen4; Gen2 LV is 0.01V)
     short Current = 0,     // 0.1A units (positive=charging)
-    ushort Temperature = 0 // 0.1C units
+    short Temperature = 0  // whole degrees C, signed
 );

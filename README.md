@@ -22,10 +22,12 @@ Only the Modbus section is required. Every output (MQTT, KNX, UDP, dashboard) is
 How a poll works:
 
 - The hub polls, then waits `PollInterval` before the next poll, so one cycle is the poll time plus the interval.
-- Registers are read in blocks of up to 100, not one request per value: a poll is a handful of requests.
+- Registers are read in blocks of up to 100, not one request per value: a poll is a handful of requests, also now that it reads the whole register catalogue (see "State keys").
+- The serial number and the Modbus protocol version are read first: they decide which registers of the catalogue this inverter has.
 - When the inverter's firmware refuses a block, the hub splits it until it has found the part that is refused, logs that once as a warning, and reads around it from then on. Only the values in that part are missing. This is forgotten when the connection is made again, so a firmware update is picked up.
 - A value the outputs cannot do without (for example the state of charge) is not optional: when the inverter does not deliver it, that poll fails and nothing is published.
 - Every 5 minutes the hub logs how many requests a poll needs and how long it takes.
+- With debug logging for `SolaxHub.Infrastructure.Modbus.InverterRepository`, the hub logs every register it read, raw, once per connection (the serial number and the registration code left out). That is what to add to a report about a wrong value.
 
 ## KNX Integration
 
@@ -197,9 +199,9 @@ The state is published when it differs from the last one sent, at most once per 
 
 ### State keys
 
-`<TopicPrefix>/inverter/state` is one flat JSON object. Keys are `snake_case`; numbers are JSON numbers; a value the hub does not know is `null`, never `0`. An enumeration is published twice: as text in `<name>` (for example `"self_use"`) and as the inverter's own register value in `<name>_code`. A key is only there when the installation has it ("When").
+`<TopicPrefix>/inverter/state` is one flat JSON object. Keys are `snake_case`; numbers are JSON numbers; a value the hub does not know is `null`, never `0`. The four enumerations of the first table are published twice: as text in `<name>` (for example `"self_use"`) and as the inverter's own register value in `<name>_code`. A key is only there when the installation has it ("When").
 
-In Home Assistant every key is one entity, and every entity is enabled. The technical ones (temperatures, lock state, fault flag and codes, every `_code`) are marked as diagnostic, so Home Assistant lists them under "Diagnostic" on the device page.
+In Home Assistant every key is one entity, and every entity is enabled. The technical ones (temperatures, lock state, fault flag and codes, every `_code`, limits and states of the battery management, the remote control read-backs) are marked as diagnostic, so Home Assistant lists them under "Diagnostic" on the device page.
 
 <!-- mqtt-keys:start -->
 
@@ -258,11 +260,119 @@ In Home Assistant every key is one entity, and every entity is enabled. The tech
 | `use_mode_code` | number | register value behind `use_mode` | always |
 | `power_control_mode_code` | number | register value behind `power_control_mode` | always |
 
+The register catalogue: every other value of the Gen4 hybrid register map, read-only. "Register" is where the hub reads it.
+
+| Key | Unit | Meaning | Register | When |
+|---|---|---|---|---|
+| `yield_energy_today` | kWh | yield today | input 0x50 | always |
+| `yield_energy_total` | kWh | yield total | input 0x52 | always |
+| `feed_in_energy_today` | kWh | feed-in energy today | input 0x98 | always |
+| `consume_energy_today` | kWh | grid consumption energy today | input 0x9A | always |
+| `eps_yield_energy_today` | kWh | EPS yield today | input 0x90 | always |
+| `eps_yield_energy_total` | kWh | EPS yield total | input 0x8E | always |
+| `echarge_energy_today` | kWh | E-charge today | input 0x91 | battery |
+| `echarge_energy_total` | kWh | E-charge total | input 0x92 | battery |
+| `battery_remaining_energy` | Wh | battery remaining energy | input 0x118 | battery, protocol up to 99 |
+| `battery_chargeable_energy` | Wh | battery chargeable energy | input 0x116 | battery |
+| `battery_state_of_health` | % | battery state of health | input 0xBF | battery, protocol 100 and up |
+| `battery_capacity_bms` | Wh | battery capacity (BMS) | input 0x26 | battery, protocol 100 and up |
+| `battery_installed_capacity` | Wh | battery installed capacity | input 0x3A | battery, protocol 100 and up |
+| `bms_charge_max_current` | A | BMS charge current limit | input 0x24 | battery |
+| `bms_discharge_max_current` | A | BMS discharge current limit | input 0x25 | battery |
+| `battery_max_charge_power` | W | battery charge power limit | input 0xA2 | battery, protocol 100 and up |
+| `battery_max_discharge_power` | W | battery discharge power limit | input 0xA4 | battery, protocol 100 and up |
+| `battery_cell_temperature_high` | °C | battery cell temperature high | input 0xBA | battery |
+| `battery_cell_temperature_low` | °C | battery cell temperature low | input 0xBB | battery |
+| `battery_cell_voltage_high` | V | battery cell voltage high | input 0xBC | battery |
+| `battery_cell_voltage_low` | V | battery cell voltage low | input 0xBD | battery |
+| `bms_connect_state` | text | BMS connection: `disconnected`, `connected` | input 0x17 | battery |
+| `bdc_status` | text | battery converter status: `discharge`, `charge`, `stop` | input 0x19 | battery |
+| `grid_status` | text | grid status: `on_grid`, `off_grid` | input 0x1A | always |
+| `grid_meter_voltage` | V | grid voltage at the meter | input 0xC9 | protocol 100 and up |
+| `grid_meter_current` | A | grid current at the meter | input 0xCD | protocol 100 and up |
+| `grid_meter_frequency` | Hz | grid frequency at the meter | input 0xC8 | protocol 100 and up |
+| `grid_reactive_power` | var | grid reactive power | input 0xC0 or input 0xD2 | always |
+| `grid_power_factor` | % | grid power factor | input 0xC4 | protocol 100 and up |
+| `meter_1_communication_state` | text | meter 1 communication: `communication_error`, `normal` | input 0xB8 | always |
+| `meter_2_communication_state` | text | meter 2 communication: `communication_error`, `normal` | input 0xB9 | always |
+| `meter_2_power` | W | meter 2 power | input 0xA8 | always |
+| `meter_2_export_energy_today` | kWh | meter 2 export energy today | input 0xAE | always |
+| `meter_2_import_energy_today` | kWh | meter 2 import energy today | input 0xB0 | always |
+| `meter_2_export_energy_total` | kWh | meter 2 export energy total | input 0xAA | always |
+| `meter_2_import_energy_total` | kWh | meter 2 import energy total | input 0xAC | always |
+| `pv_power_raw` | W | PV power (raw) | input 0x32 | protocol 100 and up |
+| `on_grid_power` | W | on-grid power | input 0x34 | protocol 100 and up |
+| `off_grid_power` | W | off-grid power | input 0x36 | protocol 100 and up |
+| `mppt_count` | number | MPPT count | input 0x1B | protocol 100 and up |
+| `bus_voltage` | V | DC bus voltage | input 0x66 | always |
+| `dc_fault_value` | V | DC fault value | input 0x67 | always |
+| `overload_fault_value` | number | overload fault value | input 0x68 | always |
+| `battery_voltage_fault_value` | V | battery voltage fault value | input 0x69 | always |
+| `grid_mode_runtime` | h | grid mode runtime | input 0x88 | always |
+| `eps_mode_runtime` | h | EPS mode runtime | input 0x8A | always |
+| `time_count_down` | number | time count down | input 0x13 | always |
+| `ev_charger_communication_state` | text | EV charger communication: `disconnected`, `connected` | input 0xA0 | protocol 100 and up |
+| `adapt_box_communication_state` | text | adapter box communication: `disconnected`, `connected` | input 0xA1 | protocol 100 and up |
+| `power_control_target_finished` | text | power control target finished: `unfinished`, `finished` | input 0x101 | always |
+| `power_control_active_power_target` | W | power control active power target | input 0x102 | always |
+| `power_control_reactive_power_target` | var | power control reactive power target | input 0x104 | always |
+| `power_control_active_power` | W | power control active power | input 0x106 | always |
+| `power_control_reactive_power` | var | power control reactive power | input 0x108 | always |
+| `power_control_active_power_upper` | W | power control active power upper limit | input 0x10A | always |
+| `power_control_active_power_lower` | W | power control active power lower limit | input 0x10C | always |
+| `power_control_reactive_power_upper` | var | power control reactive power upper limit | input 0x10E | always |
+| `power_control_reactive_power_lower` | var | power control reactive power lower limit | input 0x110 | always |
+| `power_control_charge_discharge_power` | W | power control charge/discharge power | input 0x114 | always |
+| `grid_voltage_l1` | V | grid voltage L1 | input 0x6A | three-phase |
+| `grid_voltage_l2` | V | grid voltage L2 | input 0x6E | three-phase |
+| `grid_voltage_l3` | V | grid voltage L3 | input 0x72 | three-phase |
+| `grid_frequency_l1` | Hz | grid frequency L1 | input 0x6D | three-phase |
+| `grid_frequency_l2` | Hz | grid frequency L2 | input 0x71 | three-phase |
+| `grid_frequency_l3` | Hz | grid frequency L3 | input 0x75 | three-phase |
+| `eps_voltage_l1` | V | EPS voltage L1 | input 0x76 | three-phase |
+| `eps_voltage_l2` | V | EPS voltage L2 | input 0x7A | three-phase |
+| `eps_voltage_l3` | V | EPS voltage L3 | input 0x7E | three-phase |
+| `eps_current_l1` | A | EPS current L1 | input 0x77 | three-phase |
+| `eps_current_l2` | A | EPS current L2 | input 0x7B | three-phase |
+| `eps_current_l3` | A | EPS current L3 | input 0x7F | three-phase |
+| `eps_active_power_l1` | W | EPS active power L1 | input 0x78 | three-phase |
+| `eps_active_power_l2` | W | EPS active power L2 | input 0x7C | three-phase |
+| `eps_active_power_l3` | W | EPS active power L3 | input 0x80 | three-phase |
+| `eps_power_l1` | VA | EPS power L1 | input 0x79 | three-phase |
+| `eps_power_l2` | VA | EPS power L2 | input 0x7D | three-phase |
+| `eps_power_l3` | VA | EPS power L3 | input 0x81 | three-phase |
+| `feed_in_power_l1` | W | feed-in power L1 | input 0x82 | three-phase |
+| `feed_in_power_l2` | W | feed-in power L2 | input 0x84 | three-phase |
+| `feed_in_power_l3` | W | feed-in power L3 | input 0x86 | three-phase |
+| `meter_2_power_l1` | W | meter 2 power L1 | input 0xB2 | three-phase |
+| `meter_2_power_l2` | W | meter 2 power L2 | input 0xB4 | three-phase |
+| `meter_2_power_l3` | W | meter 2 power L3 | input 0xB6 | three-phase |
+| `grid_reactive_power_l1` | var | grid reactive power L1 | input 0xC1 or input 0xDE | three-phase |
+| `grid_reactive_power_l2` | var | grid reactive power L2 | input 0xC2 or input 0xE0 | three-phase |
+| `grid_reactive_power_l3` | var | grid reactive power L3 | input 0xC3 or input 0xD4 | three-phase |
+| `grid_power_factor_l1` | % | grid power factor L1 | input 0xC5 | three-phase, protocol 100 and up |
+| `grid_power_factor_l2` | % | grid power factor L2 | input 0xC6 | three-phase, protocol 100 and up |
+| `grid_power_factor_l3` | % | grid power factor L3 | input 0xC7 | three-phase, protocol 100 and up |
+| `grid_meter_voltage_l1` | V | grid voltage at the meter L1 | input 0xCA | three-phase, protocol 100 and up |
+| `grid_meter_voltage_l2` | V | grid voltage at the meter L2 | input 0xCB | three-phase, protocol 100 and up |
+| `grid_meter_voltage_l3` | V | grid voltage at the meter L3 | input 0xCC | three-phase, protocol 100 and up |
+| `grid_meter_current_l1` | A | grid current at the meter L1 | input 0xCE | three-phase, protocol 100 and up |
+| `grid_meter_current_l2` | A | grid current at the meter L2 | input 0xCF | three-phase, protocol 100 and up |
+| `grid_meter_current_l3` | A | grid current at the meter L3 | input 0xD0 | three-phase, protocol 100 and up |
+
 <!-- mqtt-keys:end -->
 
 - "When": `battery` and `two PV strings` follow `InverterOptions`; single-phase or three-phase and "recognised model" follow the serial number the inverter reports. Recognised models are X1-Hybrid-G4 and X3-Hybrid-G4. Another model gets every measurement but no commands.
 - `house_load` and `feed_in_power` need the inverter's grid meter or CT. Without one they mean nothing; the hub cannot tell.
-- A three-phase inverter gets current and power per phase; voltage per phase is not read. The three-phase path has not run on a real X3 yet.
+- A three-phase inverter gets its values per phase. The three-phase path has not run on a real X3 yet: its registers come from the public register map.
+- A key of the register catalogue is there only when the inverter delivers its register, so the set differs per firmware:
+  - "protocol 100 and up" / "protocol up to 99" is the Modbus protocol version the inverter reports (logged at start). Older firmware does not fill the newer registers: on an X1-Hybrid-G4 with protocol version 7 they read 0, so the hub does not offer them there.
+  - A register the firmware refuses is left out (see "How a poll works").
+  - Things the installation does not use (a second meter, EPS) are offered all the same and read 0.
+- A text of the register catalogue is published once, without a `_code` twin. A register value that has no text is published as its number, as text (`"7"`).
+- The register catalogue was checked against one inverter, an X1-Hybrid-G4 3.0 with protocol version 7. The addresses, widths and scales come from the [homeassistant-solax-modbus](https://github.com/wills106/homeassistant-solax-modbus) project (Apache-2.0); what that inverter answered agreed with them wherever it fills the register.
+- `yield_energy_*` is what the inverter delivered on its AC side; `solar_energy_*` is what the panels produced.
+- `battery_temperature` is read from input register 0x18 since version 1.6.0. Before, it came from a register that reads 0 on an X1-Hybrid-G4.
 - Energy values are in the inverter's own steps: 0.1 kWh, and 0.01 kWh for the two grid counters.
 
 ### Signs

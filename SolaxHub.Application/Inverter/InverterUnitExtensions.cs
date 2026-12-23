@@ -3,7 +3,7 @@ using SolaxHub.Domain.Inverter;
 namespace SolaxHub.Application.Inverter;
 
 /// <summary>
-/// The domain records keep raw register units (0.1 V, 0.1 A, 0.01 Hz, 0.1 °C). These are the one
+/// The domain records keep raw register units (0.1 V, 0.1 A, 0.01 Hz, whole °C). These are the one
 /// place where they are scaled to display units, shared by every output that shows them (the
 /// dashboard, MQTT).
 /// </summary>
@@ -19,7 +19,8 @@ public static class InverterUnitExtensions
 
     public static double VoltageVolts(this BatteryState battery) => Tenths(battery.Voltage);
     public static double CurrentAmps(this BatteryState battery) => Tenths(battery.Current);
-    public static double TemperatureCelsius(this BatteryState battery) => Tenths(battery.Temperature);
+    /// <summary>The battery temperature register counts whole degrees.</summary>
+    public static double TemperatureCelsius(this BatteryState battery) => battery.Temperature;
 
     public static double FrequencyHertz(this GridState grid) => Hundredths(grid.Frequency);
     public static double CurrentAmps(this GridState grid) => Tenths(grid.Current);

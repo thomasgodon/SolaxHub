@@ -357,14 +357,14 @@ public class InverterRepositoryTests
     }
 
     [Fact]
-    public async Task Given_BatteryTemperature_Register_Should_Decode_U16()
+    public async Task Given_BatteryTemperature_Register_Should_Decode_Whole_Signed_Degrees()
     {
-        // raw 0x00FA = 250 → /10 = 25.0 °C (handler scales; repo stores raw 0.1°C units)
-        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.BatteryTemperature, 0x00, 0xFA);
+        // Input 0x18: 22 °C as 0x0016; a frost reading is negative
+        var warm = await ReadAsync(new ModbusRegisterBank().SetInput(0x0018, 22));
+        var frost = await ReadAsync(new ModbusRegisterBank().SetInput(0x0018, 0xFFFD));
 
-        var snapshot = await ReadAsync(bank);
-
-        snapshot.Battery.Temperature.Should().Be(250);
+        warm.Battery.Temperature.Should().Be(22);
+        frost.Battery.Temperature.Should().Be(-3);
     }
 
     [Fact]
@@ -461,7 +461,7 @@ public class InverterRepositoryTests
 
         await ReadAsync(bank);
 
-        // One request per value used to be 40; the whole register map is some 230 values.
+        // One request per value used to be 40, and the register catalogue has more than doubled the values.
         bank.Requests.Should().HaveCountLessThanOrEqualTo(14, "that is {0}", string.Join(", ", bank.Requests));
         bank.Requests.Should().OnlyContain(r => r.Count <= RegisterBlockReader.MaxBlockSize);
     }
