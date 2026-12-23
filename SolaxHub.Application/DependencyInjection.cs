@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using SolaxHub.Application.Common;
 using SolaxHub.Application.Dashboard;
 using SolaxHub.Application.Dashboard.Options;
+using SolaxHub.Application.Health;
 using SolaxHub.Application.Inverter.Options;
 using SolaxHub.Application.Inverter.Services;
 using SolaxHub.Application.PowerControl;
@@ -32,6 +33,10 @@ public static class DependencyInjection
 
         // What the poll loop last found out about the inverter; the outputs register their own status.
         services.AddSingleton<ISourceStatus, SourceStatus>();
+
+        // Whether the poll loop itself still moves (GET /health).
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<HubHeartbeat>();
 
         return services;
     }

@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.Extensions.Options;
+using SolaxHub.Application.Health;
 using SolaxHub.Application.Inverter.Commands.RefreshInverterData;
 using SolaxHub.Application.Inverter.Commands.SetInverterLockState;
 using SolaxHub.Application.Inverter.Services;
@@ -13,11 +14,15 @@ namespace SolaxHub.Workers;
 
 internal class InverterPollingWorker : BackgroundService
 {
+    /// <summary>The poll loop's name in the hub's health.</summary>
+    internal const string LoopName = "inverter polling";
+
     private static readonly ActivitySource ActivitySource = new(nameof(InverterPollingWorker));
     private readonly ISolaxModbusClient _modbusClient;
     private readonly ISender _sender;
     private readonly IInverterCommandQueue _commandQueue;
     private readonly ISourceStatus _sourceStatus;
+    private readonly HubHeartbeat _heartbeat;
     private readonly ModbusOptions _options;
     private readonly ILogger<InverterPollingWorker> _logger;
 
@@ -26,6 +31,7 @@ internal class InverterPollingWorker : BackgroundService
         ISender sender,
         IInverterCommandQueue commandQueue,
         ISourceStatus sourceStatus,
+        HubHeartbeat heartbeat,
         IOptions<ModbusOptions> options,
         ILogger<InverterPollingWorker> logger)
     {
@@ -35,12 +41,18 @@ internal class InverterPollingWorker : BackgroundService
         _sourceStatus = sourceStatus;
         _options = options.Value;
         _logger = logger;
+
+        _heartbeat = heartbeat;
+        _heartbeat.Watch(LoopName, _options.PollInterval);
     }
 
     protected override async Task ExecuteAsync(CancellationToken cancellationToken)
     {
         while (cancellationToken.IsCancellationRequested is false)
         {
+            // Every cycle, answered or not: an inverter that is offline is not a hub that hangs.
+            _heartbeat.Beat(LoopName);
+
             await PollOnceAsync(cancellationToken);
 
             await Task.Delay(_options.PollInterval, cancellationToken);

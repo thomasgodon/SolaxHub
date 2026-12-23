@@ -715,6 +715,7 @@ When enabled, the host binds Kestrel to the configured port and serves:
 | `/` | The dashboard page (dark, responsive — phone to desktop) |
 | `/events` | Server-Sent Events stream of the latest snapshot JSON (the inverter's values) |
 | `/api/status` | The hub's connections as JSON: Modbus, and every output that is switched on. No host names, no credentials |
+| `/health` | Whether the hub itself runs, for the image's health check (see "Health check") |
 
 The header shows a pill for the inverter and one per output that is **switched on**; an output that is switched off is not shown at all.
 
@@ -820,6 +821,21 @@ Add optional integrations as needed:
 To reach the live dashboard from outside the container, publish its port: add `-p 8080:8080` to the `docker run` command (the image `EXPOSE`s `8080`).
 
 The container runs with `ASPNETCORE_ENVIRONMENT` unset, so it loads the Production config layer plus these environment overrides; `appsettings.Development.json` is never present in the image.
+
+### Health check
+
+The image has a Docker health check, so `docker ps` and tools such as Dockhand or Portainer show the
+container as *healthy* or *unhealthy*. Every 30 s it runs the hub's own probe
+(`dotnet SolaxHub.dll --healthcheck`), which asks `GET /health` on the dashboard port: 200 `healthy`,
+or 503 with the name of the loop that stalled.
+
+- **Healthy** means that the hub answers and that its polling loop moved in the last 2 minutes (or three
+  times its normal pause, if that is longer).
+- **Something that is offline does not make the hub unhealthy.** The dashboard shows that. It is on
+  purpose: a reverse proxy such as Traefik does not route to an unhealthy container, and the
+  dashboard would be gone just when you need it.
+- With `DashboardOptions__Enabled=false` there is no port to ask, and the check always passes.
+- Docker only reports the state; it does not restart an unhealthy container by itself.
 
 ### Building locally
 

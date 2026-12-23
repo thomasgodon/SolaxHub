@@ -39,4 +39,11 @@ EXPOSE 8080
 # No ASPNETCORE_ENVIRONMENT set => defaults to Production, so the dev secrets
 # file is never loaded. Supply real config via environment variables, e.g.
 #   -e ModbusOptions__Host=192.168.1.100 -e KnxOptions__Enabled=false
+# Healthy = the hub answers on its dashboard port and its own loops still move; a device or a broker
+# that is offline does not count. With the dashboard switched off there is nothing to ask and the
+# check always passes. The short start interval lets a reverse proxy that waits for "healthy"
+# (Traefik) route to a new container within seconds.
+HEALTHCHECK --interval=30s --timeout=10s --retries=3 --start-period=30s --start-interval=2s \
+    CMD ["dotnet", "SolaxHub.dll", "--healthcheck"]
+
 ENTRYPOINT ["dotnet", "SolaxHub.dll"]

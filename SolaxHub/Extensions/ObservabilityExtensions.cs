@@ -2,6 +2,7 @@ using Azure.Monitor.OpenTelemetry.Exporter;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
+using SolaxHub.Health;
 
 namespace SolaxHub.Extensions;
 
@@ -17,7 +18,9 @@ internal static class ObservabilityExtensions
             .ConfigureResource(builder => builder.AddService(nameof(SolaxHub)))
             .WithTracing(tracing =>
             {
-                tracing.AddAspNetCoreInstrumentation();
+                // Not the health check: a trace every 30 seconds that says nothing.
+                tracing.AddAspNetCoreInstrumentation(options =>
+                    options.Filter = context => context.Request.Path != HealthEndpoint.Path);
                 if (azureMonitorEnabled)
                 {
                     tracing.AddAzureMonitorTraceExporter(options => options.ConnectionString = connectionString);
