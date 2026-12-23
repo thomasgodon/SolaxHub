@@ -4,52 +4,30 @@ using SolaxHub.Application.Dashboard;
 using SolaxHub.Application.Dashboard.Options;
 using SolaxHub.Application.Inverter;
 using SolaxHub.Application.Inverter.Notifications;
-using SolaxHub.Infrastructure.Knx.Client;
-using SolaxHub.Infrastructure.Knx.Options;
-using SolaxHub.Infrastructure.Modbus.Client;
-using SolaxHub.Infrastructure.Mqtt.Client;
-using SolaxHub.Infrastructure.Mqtt.Options;
-using SolaxHub.Infrastructure.Udp.Options;
 using System.Text.Json;
 
 namespace SolaxHub.Infrastructure.Dashboard.Notifications;
 
 /// <summary>
-/// Projects each inverter refresh (plus live integration connection states) into a
-/// <see cref="DashboardSnapshot"/> and publishes it to the dashboard SSE broadcaster.
-/// Lives in Infrastructure because connection state is read from the protocol clients.
+/// Projects each inverter refresh into a <see cref="DashboardSnapshot"/> and publishes it to the
+/// dashboard SSE broadcaster. The snapshot holds what the inverter said and nothing about the
+/// hub's connections: those are served on their own (<c>/api/status</c>, see
+/// <see cref="SolaxHub.Application.Status.HubStatus"/>), because a snapshot only exists when the
+/// inverter answered.
 /// </summary>
 internal sealed class InverterDataRefreshedDashboardHandler : INotificationHandler<InverterDataRefreshed>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly IInverterSnapshotBroadcaster _broadcaster;
-    private readonly ISolaxModbusClient _modbusClient;
-    private readonly IKnxClient _knxClient;
     private readonly DashboardOptions _dashboardOptions;
-    private readonly KnxOptions _knxOptions;
-    private readonly UdpOptions _udpOptions;
-    private readonly IMqttBrokerClient _mqttClient;
-    private readonly MqttOptions _mqttOptions;
 
     public InverterDataRefreshedDashboardHandler(
         IInverterSnapshotBroadcaster broadcaster,
-        ISolaxModbusClient modbusClient,
-        IKnxClient knxClient,
-        IMqttBrokerClient mqttClient,
-        IOptions<DashboardOptions> dashboardOptions,
-        IOptions<KnxOptions> knxOptions,
-        IOptions<UdpOptions> udpOptions,
-        IOptions<MqttOptions> mqttOptions)
+        IOptions<DashboardOptions> dashboardOptions)
     {
         _broadcaster = broadcaster;
-        _modbusClient = modbusClient;
-        _knxClient = knxClient;
-        _mqttClient = mqttClient;
         _dashboardOptions = dashboardOptions.Value;
-        _knxOptions = knxOptions.Value;
-        _udpOptions = udpOptions.Value;
-        _mqttOptions = mqttOptions.Value;
     }
 
     public Task Handle(InverterDataRefreshed notification, CancellationToken cancellationToken)
@@ -115,18 +93,6 @@ internal sealed class InverterDataRefreshedDashboardHandler : INotificationHandl
                 ManagerFault = inverter.Faults.ManagerFault,
                 BmsWarning = inverter.Faults.BmsWarning,
                 HasFault = inverter.Faults.HasFault
-            },
-            Connections = new ConnectionsDto
-            {
-                Modbus = new ModbusConnectionDto { Connected = _modbusClient.IsConnected },
-                Knx = new KnxConnectionDto { Enabled = _knxOptions.Enabled, Connected = _knxClient.IsConnected },
-                Udp = new UdpConnectionDto { Enabled = _udpOptions.Enabled },
-                Mqtt = new MqttConnectionDto
-                {
-                    Enabled = _mqttOptions.Enabled,
-                    Configured = _mqttOptions.IsActive,
-                    Connected = _mqttOptions.IsActive && _mqttClient.IsConnected
-                }
             }
         };
 

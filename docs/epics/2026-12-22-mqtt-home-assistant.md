@@ -821,6 +821,24 @@ pill.
 
 This story depends only on story 2 and may be done right after it.
 
+> **Note, 2026-12-23: replaced.** The connection state no longer travels in the snapshot, and
+> the pills changed. A snapshot is only published after a successful poll, so the pills froze on
+> their last value (usually "connected") when the inverter stopped answering. Now:
+>
+> - `GET /api/status` serves the source (Modbus) and every **enabled** output, built when asked
+>   for; the page polls it every 3 s. `ConnectionsDto` and its records are gone from
+>   `DashboardSnapshot`; the status types are in `SolaxHub.Application/Status/` (`ISourceStatus`,
+>   `IOutputStatus`, `HubStatus`), one `IOutputStatus` per output in Infrastructure.
+> - An output that is switched off has no pill. A connected one has a normal pill; an enabled
+>   one that is not connected has the same pill greyed, with "connecting…" or, without a host,
+>   "not configured". UDP, which has no connection, is "on". No pill is red.
+> - "Modbus connected" means that the most recent poll was answered, not the Modbus library's
+>   own flag.
+> - Tests: `HubStatusTests`; `DashboardSnapshotTests` now checks that the snapshot holds no
+>   connection state.
+>
+> The file and line references above describe the code as it was when this story was written.
+
 ### Story 7: documentation, examples, version, release
 
 **Goal.** Someone who has never seen this hub can run it with MQTT from the README alone.

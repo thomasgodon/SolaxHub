@@ -699,7 +699,7 @@ MQTT and KNX run side by side; nothing about the KNX output changed.
 
 ## Live dashboard
 
-SolaxHub can host a single-page web dashboard that shows all inverter values (solar, battery, grid, inverter status) plus each integration's connection state, updating **live on every poll** — no manual refresh. The host pushes updates to the browser over **Server-Sent Events**, so the page reflects each poll cycle (~1 s) the moment it lands.
+SolaxHub can host a single-page web dashboard that shows all inverter values (solar, battery, grid, inverter status), updating **live on every poll** — no manual refresh — plus the state of the hub's connections. The host pushes the values to the browser over **Server-Sent Events**, so the page reflects each poll cycle (~1 s) the moment it lands; the connection state is asked for separately every 3 s, so it also changes while the inverter is silent.
 
 ```json
 "DashboardOptions": {
@@ -713,9 +713,28 @@ When enabled, the host binds Kestrel to the configured port and serves:
 | Path | Purpose |
 |------|---------|
 | `/` | The dashboard page (dark, responsive — phone to desktop) |
-| `/events` | Server-Sent Events stream of the latest snapshot JSON |
+| `/events` | Server-Sent Events stream of the latest snapshot JSON (the inverter's values) |
+| `/api/status` | The hub's connections as JSON: Modbus, and every output that is switched on. No host names, no credentials |
 
-The header shows one pill per connection: Modbus (connected / disconnected), KNX (disabled / connected / disconnected), MQTT (disabled / not configured / connected / disconnected) and UDP (enabled / disabled). The MQTT pill is the connection to the broker; "not configured" means MQTT is on but has no broker host.
+The header shows a pill for the inverter and one per output that is **switched on**; an output that is switched off is not shown at all.
+
+| Pill | Normal (green dot) | Greyed out |
+|------|--------------------|------------|
+| Modbus | *connected*: the inverter answered the last poll | *not connected*: it did not (unreachable, or silent) |
+| KNX | *connected*: the tunnel is up | *connecting…* |
+| UDP | *on*: UDP has no connection, the values are sent | *not configured*: no `Host` |
+| MQTT | *connected* to the broker | *connecting…*, or *not configured*: MQTT is on (the default) but has no broker `Host` |
+
+A greyed pill means "switched on, but not working right now". When the page cannot reach the hub itself, every pill is greyed and says *unknown*.
+
+```json
+{
+  "source": { "name": "Modbus", "connected": true },
+  "outputs": [
+    { "name": "MQTT", "configured": true, "connected": true, "connectionless": false }
+  ]
+}
+```
 
 Open `http://<host>:8080/` on the LAN. The dashboard is **read-only** and has **no authentication** — intended for trusted local networks only. When `Enabled` is `false`, no web server is started and the host behaves as a plain worker service.
 

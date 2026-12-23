@@ -1,9 +1,10 @@
 namespace SolaxHub.Application.Dashboard;
 
 /// <summary>
-/// Flat, web-friendly projection of the inverter aggregate plus integration connection states,
-/// pushed to the dashboard page on every refresh. Units are normalised here (e.g. solar V/A are
-/// scaled from the raw 0.1-unit registers) so the front-end can render values verbatim.
+/// Flat, web-friendly projection of the inverter aggregate, pushed to the dashboard page on every
+/// refresh. Units are normalised here (e.g. solar V/A are scaled from the raw 0.1-unit registers)
+/// so the front-end can render values verbatim. The hub's connections are not in it: see
+/// <see cref="SolaxHub.Application.Status.HubStatus"/>.
 /// </summary>
 public record DashboardSnapshot
 {
@@ -33,7 +34,6 @@ public record DashboardSnapshot
     /// <summary>EPS / backup output; null when the inverter reports no backup output.</summary>
     public EpsDto? Eps { get; init; }
     public required FaultsDto Faults { get; init; }
-    public required ConnectionsDto Connections { get; init; }
 }
 
 /// <summary>Solar PV values. Voltage/Current scaled to V/A; energy in kWh. Strings 1 and 2.</summary>
@@ -107,43 +107,4 @@ public record FaultsDto
     public required int ManagerFault { get; init; }
     public required int BmsWarning { get; init; }
     public required bool HasFault { get; init; }
-}
-
-/// <summary>Per-integration connectivity, synthesised for the dashboard (no central health service exists).</summary>
-public record ConnectionsDto
-{
-    public required ModbusConnectionDto Modbus { get; init; }
-    public required KnxConnectionDto Knx { get; init; }
-    public required UdpConnectionDto Udp { get; init; }
-    public required MqttConnectionDto Mqtt { get; init; }
-}
-
-public record MqttConnectionDto
-{
-    public required bool Enabled { get; init; }
-
-    /// <summary>
-    /// Enabled and given a broker host. MQTT is on by default, so "enabled but not configured" is
-    /// what a hub without a broker shows: that is not a lost connection.
-    /// </summary>
-    public required bool Configured { get; init; }
-
-    /// <summary>The hub is connected to the broker right now.</summary>
-    public required bool Connected { get; init; }
-}
-
-public record ModbusConnectionDto
-{
-    public required bool Connected { get; init; }
-}
-
-public record KnxConnectionDto
-{
-    public required bool Enabled { get; init; }
-    public required bool Connected { get; init; }
-}
-
-public record UdpConnectionDto
-{
-    public required bool Enabled { get; init; }
 }

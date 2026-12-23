@@ -2,7 +2,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using SolaxHub.Application.Inverter.Services;
+using SolaxHub.Application.Status;
 using SolaxHub.Domain.Inverter;
+using SolaxHub.Infrastructure.Knx;
 using SolaxHub.Infrastructure.Knx.Client;
 using SolaxHub.Infrastructure.Knx.Options;
 using SolaxHub.Infrastructure.Knx.Services;
@@ -10,6 +12,7 @@ using SolaxHub.Infrastructure.Knx.Workers;
 using SolaxHub.Infrastructure.Modbus;
 using SolaxHub.Infrastructure.Modbus.Client;
 using SolaxHub.Infrastructure.Modbus.Options;
+using SolaxHub.Infrastructure.Mqtt;
 using SolaxHub.Infrastructure.Mqtt.Client;
 using SolaxHub.Infrastructure.Mqtt.Commands;
 using SolaxHub.Infrastructure.Mqtt.Discovery;
@@ -17,6 +20,7 @@ using SolaxHub.Infrastructure.Mqtt.Options;
 using SolaxHub.Infrastructure.Mqtt.Services;
 using SolaxHub.Infrastructure.Mqtt.State;
 using SolaxHub.Infrastructure.Mqtt.Workers;
+using SolaxHub.Infrastructure.Udp;
 using SolaxHub.Infrastructure.Udp.Options;
 
 namespace SolaxHub.Infrastructure;
@@ -37,6 +41,8 @@ public static class DependencyInjection
         services.Configure<KnxOptions>(configuration.GetSection(nameof(KnxOptions)));
         services.AddSingleton<IKnxClient, KnxClient>();
         services.AddSingleton<IKnxValueBufferService, KnxValueBufferService>();
+        // The order of the IOutputStatus registrations (KNX, UDP, MQTT) is the order of the dashboard's pills.
+        services.AddSingleton<IOutputStatus, KnxOutputStatus>();
 
         // Only run the connection worker when KNX is enabled; otherwise an unset Host crashes the host.
         var knxOptions = configuration.GetSection(nameof(KnxOptions)).Get<KnxOptions>();
@@ -47,11 +53,13 @@ public static class DependencyInjection
 
         // UDP
         services.Configure<UdpOptions>(configuration.GetSection(nameof(UdpOptions)));
+        services.AddSingleton<IOutputStatus, UdpOutputStatus>();
 
         // MQTT
         services.Configure<MqttOptions>(configuration.GetSection(nameof(MqttOptions)));
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IMqttBrokerClient, MqttNetBrokerClient>();
+        services.AddSingleton<IOutputStatus, MqttOutputStatus>();
         services.AddSingleton<IMqttOutbox, MqttOutbox>();
         services.AddSingleton<MqttSourceMonitor>();
         services.AddSingleton<MqttStateBuilder>();

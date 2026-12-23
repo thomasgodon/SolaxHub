@@ -1,4 +1,5 @@
 using SolaxHub.Application.Dashboard;
+using SolaxHub.Application.Status;
 using System.Text;
 
 namespace SolaxHub.Dashboard;
@@ -6,8 +7,9 @@ namespace SolaxHub.Dashboard;
 public static class DashboardEndpoints
 {
     /// <summary>
-    /// Serves the single-page dashboard (wwwroot/index.html) and a Server-Sent Events stream that
-    /// pushes the latest <see cref="DashboardSnapshot"/> JSON to connected browsers on every refresh.
+    /// Serves the single-page dashboard (wwwroot/index.html), a Server-Sent Events stream that
+    /// pushes the latest <see cref="DashboardSnapshot"/> JSON to connected browsers on every refresh,
+    /// and <c>/api/status</c>, the hub's connections (<see cref="HubStatus"/>), which the page polls.
     /// </summary>
     public static WebApplication MapDashboard(this WebApplication app)
     {
@@ -43,6 +45,15 @@ public static class DashboardEndpoints
                     // Client disconnected — normal SSE teardown.
                 }
             }
+        });
+
+        // The hub's connections: the inverter (Modbus) and every enabled output. Asked for on its
+        // own, and built at that moment: a snapshot only arrives when the inverter answers, and
+        // the page must also see it when the inverter, or a broker, stops answering.
+        app.MapGet("/api/status", (HttpContext context, ISourceStatus source, IEnumerable<IOutputStatus> outputs) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Text(HubStatus.From(source, outputs).ToJson(), "application/json");
         });
 
         return app;
