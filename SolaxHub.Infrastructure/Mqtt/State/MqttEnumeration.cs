@@ -72,7 +72,7 @@ internal static class MqttEnumerations
         (2, "unlocked_advanced"));
 
     /// <summary>
-    /// Gen4 numbering, the same for reading (input register 0x008B) and writing (holding register
+    /// Gen4 numbering, the same for reading (holding register 0x008B) and writing (holding register
     /// 0x001F). Values 4 and 5 (peak shaving, smart schedule) have no text and are not offered:
     /// writing them is unverified and the register is EEPROM-backed.
     /// </summary>

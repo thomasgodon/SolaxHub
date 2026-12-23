@@ -8,8 +8,9 @@ internal static class HoldingRegisters
     public const ushort ModbusProtocolVersion = 0x0082;
 
     /// <summary>
-    /// Where the community register map puts the use-mode read-back (the Solax quick reference
-    /// puts it at input 0x8B). Read next to the input register until a live test settles it.
+    /// The use mode as the inverter holds it; written through <see cref="WriteRegisters.SolarChargerUseMode"/>.
+    /// Checked on an X1-Hybrid-G4 (2026-12-23): this register follows a mode change, input 0x8B
+    /// (where one reference puts the read-back) stays 0.
     /// </summary>
     public const ushort SolarChargerUseMode = 0x008B;
 

@@ -61,7 +61,7 @@ For DataHub register formula → `references/connectivity.md`
 | 0x70 | 112 | Grid Power Phase S | S16 | W | 1 | X3 only |
 | 0x73 | 115 | Grid Current Phase T | S16 | A | /10 | X3 only |
 | 0x74 | 116 | Grid Power Phase T | S16 | W | 1 | X3 only |
-| 0x8B | 139 | Solar Charger Use Mode | U16 | enum | 1 | Read current use mode (Gen-specific mapping — see use-modes.md) |
+| 0x8A-0x8B | 138-139 | (not the use mode) | | | | Earlier editions of this table listed 0x8B as "Solar Charger Use Mode". On an X1-Hybrid-G4 it stays 0 through a mode change (checked 2026-12-23); the use mode reads back at **holding** 0x8B. The community Gen4 map has an EPS runtime counter (S32) here |
 | 0x94-0x95 | 148-149 | Solar Energy Total | U32 | kWh | /10 | |
 | 0x96 | 150 | Solar Energy Today | U16 | kWh | /10 | |
 | 0x98 | 152 | Feed-In Energy Today | U16 | kWh | /100 | |
@@ -116,6 +116,7 @@ Non-hybrid (MIC/Boost) inverters expose a separate, smaller register set in the 
 | 0x66 | 102 | Backup Nightcharge Upper SOC | S16 | % | 1 | - | Gen4+ |
 | 0x67 | 103 | Backup Discharge Min SOC | S16 | % | 1 | - | Gen4+ |
 | 0x71 | 113 | Main Breaker Current Limit | S16 | A | 1 | - | Gen4-5 |
+| 0x8B | 139 | Charger Use Mode (read-back) | U16 | enum | 1 | Read only; write through 0x1F. Verified on X1-Hybrid-G4 | Gen4 |
 | 0xA4 | 164 | Max Charge Capacity | U16 | % | 1 | 0-100 | All |
 | 0xC5 | 197 | Self-Use Backup SOC | S16 | % | 1 | - | Gen4-5 |
 | 0xE0 | 224 | Battery Charge Upper SOC | S16 | % | 1 | 0-100 | Gen4+ |

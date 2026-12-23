@@ -41,7 +41,6 @@ internal static class InputRegisters
     public const ushort GridPowerS = 0x0070;
     public const ushort GridCurrentT = 0x0073;
     public const ushort GridPowerT = 0x0074;
-    public const ushort SolarChargerUseMode = 0x008B;
     public const ushort SolarEnergyTotal = 0x0094;
     public const ushort SolarEnergyToday = 0x0096;
     public const ushort RadiatorTemperature = 0x00BE;

@@ -147,13 +147,43 @@ public class InverterRepositoryTests
     [InlineData(5, InverterUseMode.Unknown)]
     public async Task Given_UseMode_Register_Should_Keep_The_Raw_Code_Next_To_The_Enum(byte rawValue, InverterUseMode expected)
     {
-        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.SolarChargerUseMode, 0, rawValue);
+        var bank = new ModbusRegisterBank().SetHolding(HoldingRegisters.SolarChargerUseMode, rawValue);
 
         var snapshot = await ReadAsync(bank);
 
         // The enum (what KNX and UDP send) is unchanged; the raw code is what MQTT publishes.
         snapshot.UseMode.Should().Be(expected);
         snapshot.UseModeCode.Should().Be(rawValue);
+    }
+
+    [Fact]
+    public async Task Given_A_Value_In_Input_Register_0x8B_Should_Not_Take_It_For_The_Use_Mode()
+    {
+        // Arrange — on a real inverter input 0x8B stays 0 whatever the mode; here it is the odd one out
+        var bank = new ModbusRegisterBank()
+            .SetInput(0x008B, 3)
+            .SetHolding(HoldingRegisters.SolarChargerUseMode, 1);
+
+        // Act
+        var snapshot = await ReadAsync(bank);
+
+        // Assert
+        snapshot.UseMode.Should().Be(InverterUseMode.FeedInPriority);
+        snapshot.UseModeCode.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Given_A_Refused_Use_Mode_Register_Should_Fail_The_Poll()
+    {
+        // Arrange — KNX, UDP and the MQTT "write only when different" check all need the use mode
+        var bank = new ModbusRegisterBank();
+        bank.RefusedHolding.Add(HoldingRegisters.SolarChargerUseMode);
+
+        // Act
+        var act = () => BuildRepository(bank.Client).ReadSnapshotAsync(CancellationToken.None);
+
+        // Assert
+        await act.Should().ThrowAsync<RegisterUnavailableException>();
     }
 
     [Theory]

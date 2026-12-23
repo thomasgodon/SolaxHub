@@ -55,7 +55,6 @@ internal sealed class InverterRepository : IInverterRepository
         new(Input, InputRegisters.EpsFrequency),
         new(Input, InputRegisters.LockState),
         new(Input, InputRegisters.BatteryTemperature),
-        new(Input, InputRegisters.SolarChargerUseMode),
         new(Input, InputRegisters.SolarEnergyTotal, 2),
         new(Input, InputRegisters.SolarEnergyToday),
         new(Input, InputRegisters.RadiatorTemperature),
@@ -81,7 +80,6 @@ internal sealed class InverterRepository : IInverterRepository
     private readonly ILogger<InverterRepository> _logger;
 
     private ushort? _protocolVersion;
-    private (ushort Input, ushort? Holding)? _useModeReadBack;
     private long _statisticsStarted = Stopwatch.GetTimestamp();
     private long _statisticsRequests;
     private int _polls;
@@ -108,7 +106,6 @@ internal sealed class InverterRepository : IInverterRepository
         await _reader.ReadAsync(image, Input, threePhase ? ThreePhaseInputFields : InputFields, cancellationToken);
 
         var snapshot = Decode(image, serialNumber, threePhase);
-        LogUseModeReadBack(image);
         RecordPoll(Stopwatch.GetElapsedTime(started), snapshot.ModbusProtocolVersion);
         return snapshot;
     }
@@ -138,9 +135,10 @@ internal sealed class InverterRepository : IInverterRepository
         // Run mode (InverterStatus)
         var status = (InverterStatus)(image.U16(Input, InputRegisters.RunMode) + 100);
 
-        // Lock state and use mode: the raw register value next to the enum
+        // Lock state and use mode: the raw register value next to the enum. The use mode is read
+        // back from the holding registers: input 0x8B does not follow a mode change.
         ushort lockStateCode = image.U16(Input, InputRegisters.LockState);
-        ushort useModeCode = image.U16(Input, InputRegisters.SolarChargerUseMode);
+        ushort useModeCode = image.U16(Holding, HoldingRegisters.SolarChargerUseMode);
 
         var battery = new BatteryState(
             Power: image.S16(Input, InputRegisters.BatPowerCharge1),
@@ -210,27 +208,6 @@ internal sealed class InverterRepository : IInverterRepository
             LockStateCode: lockStateCode,
             ModbusProtocolVersion: protocolVersion
         );
-    }
-
-    /// <summary>
-    /// Two sources disagree on where the use mode is read back: input 0x8B or holding 0x8B. Both
-    /// are read and logged whenever either changes, so one mode change on a real inverter shows
-    /// which of the two follows it.
-    /// </summary>
-    private void LogUseModeReadBack(RegisterImage image)
-    {
-        ushort input = image.U16(Input, InputRegisters.SolarChargerUseMode);
-        ushort? holding = image.Has(Holding, HoldingRegisters.SolarChargerUseMode)
-            ? image.U16(Holding, HoldingRegisters.SolarChargerUseMode)
-            : null;
-
-        if (_useModeReadBack == (input, holding))
-            return;
-
-        _useModeReadBack = (input, holding);
-        _logger.LogInformation(
-            "Use mode read-back: input 0x008B = {InputValue}, holding 0x008B = {HoldingValue}",
-            input, holding?.ToString() ?? "not delivered");
     }
 
     /// <summary>One grid phase (current + power) of a three-phase inverter.</summary>

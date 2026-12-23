@@ -47,7 +47,7 @@ Normal cycle: Wait → Check → Normal. At night: Normal → Idle. During outag
 
 ## Use Mode Register Mapping
 
-**Use mode values differ between Gen2/3 and Gen4+**, applied to both the write register (0x1F) and the read-back register (0x8B) consistently per generation. The previous "read vs. write asymmetry" framing was incorrect — the asymmetry is a generational change.
+**Use mode values differ between Gen2/3 and Gen4+**, applied to both the write register (holding 0x1F) and the read-back register (holding 0x8B on Gen4, read with FC03; verified on an X1-Hybrid-G4, where input 0x8B does not follow the mode) consistently per generation. The previous "read vs. write asymmetry" framing was incorrect — the asymmetry is a generational change.
 
 ### Gen2 / Gen3 (registers 0x1F and 0x8B both use this mapping)
 
