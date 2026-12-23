@@ -16,6 +16,7 @@ internal sealed class InverterRepository : IInverterRepository
     [
         new(Holding, HoldingRegisters.SeriesNumber, 7),
         new(Holding, HoldingRegisters.ModbusProtocolVersion),
+        new(Holding, HoldingRegisters.SolarChargerUseMode),
         new(Holding, HoldingRegisters.RegistrationCodeLan, 5),
     ];
 
@@ -80,6 +81,7 @@ internal sealed class InverterRepository : IInverterRepository
     private readonly ILogger<InverterRepository> _logger;
 
     private ushort? _protocolVersion;
+    private (ushort Input, ushort? Holding)? _useModeReadBack;
     private long _statisticsStarted = Stopwatch.GetTimestamp();
     private long _statisticsRequests;
     private int _polls;
@@ -106,6 +108,7 @@ internal sealed class InverterRepository : IInverterRepository
         await _reader.ReadAsync(image, Input, threePhase ? ThreePhaseInputFields : InputFields, cancellationToken);
 
         var snapshot = Decode(image, serialNumber, threePhase);
+        LogUseModeReadBack(image);
         RecordPoll(Stopwatch.GetElapsedTime(started), snapshot.ModbusProtocolVersion);
         return snapshot;
     }
@@ -207,6 +210,27 @@ internal sealed class InverterRepository : IInverterRepository
             LockStateCode: lockStateCode,
             ModbusProtocolVersion: protocolVersion
         );
+    }
+
+    /// <summary>
+    /// Two sources disagree on where the use mode is read back: input 0x8B or holding 0x8B. Both
+    /// are read and logged whenever either changes, so one mode change on a real inverter shows
+    /// which of the two follows it.
+    /// </summary>
+    private void LogUseModeReadBack(RegisterImage image)
+    {
+        ushort input = image.U16(Input, InputRegisters.SolarChargerUseMode);
+        ushort? holding = image.Has(Holding, HoldingRegisters.SolarChargerUseMode)
+            ? image.U16(Holding, HoldingRegisters.SolarChargerUseMode)
+            : null;
+
+        if (_useModeReadBack == (input, holding))
+            return;
+
+        _useModeReadBack = (input, holding);
+        _logger.LogInformation(
+            "Use mode read-back: input 0x008B = {InputValue}, holding 0x008B = {HoldingValue}",
+            input, holding?.ToString() ?? "not delivered");
     }
 
     /// <summary>One grid phase (current + power) of a three-phase inverter.</summary>
