@@ -147,18 +147,20 @@ public class MqttWorkerConnectionTests
     }
 
     [Fact]
-    public async Task Given_No_Host_Then_One_Error_And_No_Connection_Attempt()
+    public async Task Given_No_Host_Then_One_Warning_And_No_Connection_Attempt()
     {
-        // Arrange
+        // Arrange — the default: MQTT on, no broker host
         var harness = new MqttWorkerHarness(o => o.Host = " ");
 
         // Act
         await harness.RunOnceAsync();
         await harness.RunOnceAsync();
 
-        // Assert
+        // Assert — a warning that says what to do, not an error: a hub that does not use MQTT lands here
         harness.ConnectAttempts.Should().BeEmpty();
-        harness.Logger.Messages(LogLevel.Error).Should().ContainSingle(m => m.Contains("MqttOptions:Host"));
+        harness.Logger.Messages(LogLevel.Error).Should().BeEmpty();
+        harness.Logger.Messages(LogLevel.Warning).Should().ContainSingle(m =>
+            m.Contains("MqttOptions:Host") && m.Contains("MqttOptions__Enabled=false"));
     }
 
     [Theory]

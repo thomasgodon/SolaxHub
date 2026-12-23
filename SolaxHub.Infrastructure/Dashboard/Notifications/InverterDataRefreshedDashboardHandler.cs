@@ -124,7 +124,8 @@ internal sealed class InverterDataRefreshedDashboardHandler : INotificationHandl
                 Mqtt = new MqttConnectionDto
                 {
                     Enabled = _mqttOptions.Enabled,
-                    Connected = _mqttOptions.Enabled && _mqttClient.IsConnected
+                    Configured = _mqttOptions.IsActive,
+                    Connected = _mqttOptions.IsActive && _mqttClient.IsConnected
                 }
             }
         };

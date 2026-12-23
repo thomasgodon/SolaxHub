@@ -262,11 +262,19 @@ public class MqttStatePublishingTests
         client.Invocations.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task Given_Mqtt_Disabled_When_Inverter_Data_Refreshed_Then_The_Outbox_Stays_Empty()
+    [Theory]
+    [InlineData(false, "broker.example.lan")]   // switched off
+    [InlineData(true, null)]                    // the default: on, but no broker host yet
+    [InlineData(true, " ")]
+    public async Task Given_Mqtt_Disabled_Or_Without_A_Host_When_Inverter_Data_Refreshed_Then_The_Outbox_Stays_Empty(
+        bool enabled, string? host)
     {
-        // Arrange — MqttOptions.Enabled defaults to false
-        var fixture = new SolaxHubFixture();
+        // Arrange
+        var fixture = new SolaxHubFixture(services => services.Configure<MqttOptions>(o =>
+        {
+            o.Enabled = enabled;
+            o.Host = host;
+        }));
         var publisher = fixture.ServiceProvider.GetRequiredService<IPublisher>();
         var outbox = fixture.ServiceProvider.GetRequiredService<IMqttOutbox>();
         var monitor = fixture.ServiceProvider.GetRequiredService<MqttSourceMonitor>();

@@ -59,8 +59,10 @@ public static class DependencyInjection
         services.AddSingleton<MqttCommandHandler>();
 
         // Only run the worker when MQTT is enabled: no connection attempt, no log line otherwise.
-        var mqttOptions = configuration.GetSection(nameof(MqttOptions)).Get<MqttOptions>();
-        if (mqttOptions?.Enabled is true)
+        // MQTT is on by default, so a missing section means enabled: the worker then says, once,
+        // that it has no broker host.
+        var mqttOptions = configuration.GetSection(nameof(MqttOptions)).Get<MqttOptions>() ?? new MqttOptions();
+        if (mqttOptions.Enabled)
         {
             services.AddHostedService<MqttWorker>();
         }

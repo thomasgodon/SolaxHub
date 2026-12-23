@@ -25,8 +25,9 @@ public class MqttOptionsTests
         var options = Bind(new());
 
         // Assert
-        options.Enabled.Should().BeFalse();
+        options.Enabled.Should().BeTrue("MQTT is the default output");
         options.HasHost.Should().BeFalse();
+        options.IsActive.Should().BeFalse("there is no broker to go to yet");
         options.UseTls.Should().BeFalse();
         options.AllowUntrustedCertificates.Should().BeFalse();
         options.EffectivePort.Should().Be(1883);
@@ -116,16 +117,15 @@ public class MqttOptionsTests
         topics.UniqueId("battery_power").Should().Be("solaxhub_inverter_battery_power");
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(null)]
-    public void Given_Mqtt_Disabled_Or_Absent_Then_No_Worker_Is_Registered(bool? enabled)
+    [Fact]
+    public void Given_Mqtt_Disabled_Then_No_Worker_Is_Registered()
     {
         // Arrange
-        var settings = new Dictionary<string, string?> { ["ModbusOptions:Host"] = "localhost" };
-        if (enabled is not null)
-            settings["MqttOptions:Enabled"] = enabled.Value.ToString();
-        var fixture = new SolaxHubFixture(settings: settings);
+        var fixture = new SolaxHubFixture(settings: new Dictionary<string, string?>
+        {
+            ["ModbusOptions:Host"] = "localhost",
+            ["MqttOptions:Enabled"] = "false",
+        });
 
         // Act
         var workers = fixture.ServiceProvider.GetServices<IHostedService>();
@@ -134,6 +134,25 @@ public class MqttOptionsTests
         workers.Should().NotContain(w => w is MqttWorker);
         fixture.ServiceProvider.GetRequiredService<IMqttBrokerClient>().Should().NotBeNull();
         fixture.ServiceProvider.GetRequiredService<IOptions<MqttOptions>>().Value.Enabled.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Given_No_Mqtt_Section_Then_Mqtt_Is_On_And_The_Worker_Is_Registered()
+    {
+        // Arrange — MQTT is the default output: no section means enabled, without a broker host
+        var fixture = new SolaxHubFixture(settings: new Dictionary<string, string?>
+        {
+            ["ModbusOptions:Host"] = "localhost",
+        });
+
+        // Act
+        var workers = fixture.ServiceProvider.GetServices<IHostedService>();
+        var options = fixture.ServiceProvider.GetRequiredService<IOptions<MqttOptions>>().Value;
+
+        // Assert — the worker is what says, once, that the host is missing
+        workers.Should().ContainSingle(w => w is MqttWorker);
+        options.Enabled.Should().BeTrue();
+        options.IsActive.Should().BeFalse();
     }
 
     [Fact]

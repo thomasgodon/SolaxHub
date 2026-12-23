@@ -122,6 +122,12 @@ public record MqttConnectionDto
 {
     public required bool Enabled { get; init; }
 
+    /// <summary>
+    /// Enabled and given a broker host. MQTT is on by default, so "enabled but not configured" is
+    /// what a hub without a broker shows: that is not a lost connection.
+    /// </summary>
+    public required bool Configured { get; init; }
+
     /// <summary>The hub is connected to the broker right now.</summary>
     public required bool Connected { get; init; }
 }

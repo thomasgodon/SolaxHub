@@ -32,7 +32,8 @@ internal sealed class InverterDataRefreshedMqttHandler : INotificationHandler<In
 
     public Task Handle(InverterDataRefreshed notification, CancellationToken cancellationToken)
     {
-        if (_options.Enabled is false)
+        // Off, or on without a broker host: no worker will ever take the state, so none is built.
+        if (_options.IsActive is false)
             return Task.CompletedTask;
 
         var state = _stateBuilder.Build(notification.Inverter);

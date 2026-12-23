@@ -872,8 +872,8 @@ release tag. Every key in the catalogue is in the README (a test can compare the
 
 | Environment variable | Default | Meaning |
 |---|---|---|
-| `MqttOptions__Enabled` | `false` | switch for the whole MQTT output |
-| `MqttOptions__Host` | none | broker host; required when enabled |
+| `MqttOptions__Enabled` | `false` | switch for the whole MQTT output. **Changed after this epic was built: the default is now `true`** (MQTT is the hub's default output); where this document says MQTT is off by default, the README is right |
+| `MqttOptions__Host` | none | broker host; required when enabled. Since the default changed: without it, one warning (not an error) and no MQTT |
 | `MqttOptions__Port` | `1883`, or `8883` when `UseTls` is on | |
 | `MqttOptions__Username`, `MqttOptions__Password` | none | the password is never logged |
 | `MqttOptions__UseTls` | `false` | encrypt the connection; the broker's certificate is always checked |

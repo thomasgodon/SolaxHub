@@ -1,6 +1,6 @@
 # SolaxHub
 
-SolaxHub is a .NET Worker Service that bridges a **Solax solar inverter** (via Modbus TCP) to **MQTT** (with Home Assistant discovery), **KNX** home automation and **UDP**. It polls the inverter on a configurable interval, publishes the data to all enabled outputs, and accepts commands from MQTT, KNX or the console. It can also serve a **built-in live web dashboard** showing all values in real time. Every output is optional and off until it is enabled.
+SolaxHub is a .NET Worker Service that bridges a **Solax solar inverter** (via Modbus TCP) to **MQTT** (with Home Assistant discovery), and optionally to **KNX** home automation and **UDP**. It polls the inverter on a configurable interval, publishes the data to all enabled outputs, and accepts commands from MQTT, KNX or the console. It can also serve a **built-in live web dashboard** showing all values in real time. MQTT is the default output: it is on, and only needs the host of your broker. KNX and UDP are off until they are enabled.
 
 ## Configuration
 
@@ -17,7 +17,7 @@ All settings live in `appsettings.json`.
 }
 ```
 
-Only the Modbus section is required. Every output (MQTT, KNX, UDP, dashboard) is optional: leave its whole section out when you do not use it. An output that fails (a host that does not resolve, a bus that is down) is logged and never stops the other outputs or the poll cycle.
+Only the Modbus section is required. Every output (MQTT, KNX, UDP, dashboard) is optional: KNX, UDP and the dashboard can be left out altogether when you do not use them. MQTT is on by default, so without a broker host the hub logs one warning at start and runs without MQTT; set `MqttOptions__Enabled` to `false` when you do not use it. An output that fails (a host that does not resolve, a bus that is down) is logged and never stops the other outputs or the poll cycle.
 
 How a poll works:
 
@@ -135,7 +135,7 @@ Additional modes (4, 8, 9, 11) will be supported in future updates.
 
 ## MQTT and Home Assistant
 
-SolaxHub can connect to an MQTT broker: it publishes every inverter value in one JSON message, announces itself to Home Assistant, and accepts commands. MQTT is off by default.
+SolaxHub can connect to an MQTT broker: it publishes every inverter value in one JSON message, announces itself to Home Assistant, and accepts commands. MQTT is the default output: it is on, and the only thing it needs is `MqttOptions__Host`. Until that is set the hub logs one warning at start and runs without MQTT.
 
 - **Home Assistant:** the hub uses device-based MQTT discovery. Use Home Assistant 2024.12 or newer. (Not confirmed against Home Assistant's release notes: the feature arrived in 2024.11 or 2024.12.) Any other MQTT client can use the topics below without discovery.
 - **Public interface:** the topics, the JSON keys, the option values and the unique ids are what automations and dashboards are built on. They only change with a new major version of the hub. New keys can be added at any time.
@@ -164,8 +164,8 @@ Section `MqttOptions` (environment: `MqttOptions__Host` and so on).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `Enabled` | `false` | switch for the whole MQTT output |
-| `Host` | none | broker host; required when enabled. Without it the hub logs one error and runs without MQTT |
+| `Enabled` | `true` | switch for the whole MQTT output; `false`: no MQTT at all. The default was `false` up to and including 1.6.0 |
+| `Host` | none | broker host, the one option MQTT needs. Without it the hub logs one warning and runs without MQTT |
 | `Port` | `1883`, or `8883` when `UseTls` is on | a port that is set always wins |
 | `Username`, `Password` | none | the password is never logged |
 | `UseTls` | `false` | encrypt the connection; the broker's certificate is always checked, including the host name |
@@ -673,7 +673,7 @@ While the inverter is offline the hub publishes no state and rejects commands. T
 
 MQTT and KNX run side by side; nothing about the KNX output changed.
 
-1. Enable MQTT next to KNX. The MQTT device appears in Home Assistant beside whatever shows the KNX values.
+1. Set `MqttOptions__Host` (MQTT is on by default) next to KNX. The MQTT device appears in Home Assistant beside whatever shows the KNX values.
 2. Compare the values. They differ where the table below says so.
 3. During this time, send commands from one side only. Both sides set the same mode and target in the hub, so two controllers would fight.
 4. Move automations and dashboards to the MQTT entities, then set `KnxOptions__Enabled` to `false` (or remove the section).
@@ -715,7 +715,7 @@ When enabled, the host binds Kestrel to the configured port and serves:
 | `/` | The dashboard page (dark, responsive — phone to desktop) |
 | `/events` | Server-Sent Events stream of the latest snapshot JSON |
 
-The header shows one pill per connection: Modbus (connected / disconnected), KNX and MQTT (disabled / connected / disconnected) and UDP (enabled / disabled). The MQTT pill is the connection to the broker.
+The header shows one pill per connection: Modbus (connected / disconnected), KNX (disabled / connected / disconnected), MQTT (disabled / not configured / connected / disconnected) and UDP (enabled / disabled). The MQTT pill is the connection to the broker; "not configured" means MQTT is on but has no broker host.
 
 Open `http://<host>:8080/` on the LAN. The dashboard is **read-only** and has **no authentication** — intended for trusted local networks only. When `Enabled` is `false`, no web server is started and the host behaves as a plain worker service.
 
@@ -770,14 +770,15 @@ A `linux-amd64` Docker image is built by GitHub Actions and published to the Git
 
 The image ships with structural defaults only — **no secrets are baked in**. Provide all real settings as environment variables at run time using .NET's double-underscore (`__`) convention to map onto `appsettings.json` sections (e.g. `MqttOptions__Host`).
 
-Only the Modbus connection is required. MQTT, KNX, UDP, the dashboard and Application Insights are all optional — when disabled or left out they are skipped at startup. For MQTT, start from one of the compose examples (see "MQTT and Home Assistant").
+Only the Modbus connection is required. KNX, UDP, the dashboard and Application Insights are optional — when disabled or left out they are skipped at startup. MQTT is on by default and needs `MqttOptions__Host`; without it the hub logs one warning and runs without MQTT. For MQTT, start from one of the compose examples (see "MQTT and Home Assistant").
 
 ```bash
-# Minimal run — just the inverter connection
+# Minimal run — just the inverter connection, MQTT switched off
 docker run --rm \
   -e ModbusOptions__Host=192.168.1.100 \
   -e ModbusOptions__Port=502 \
   -e ModbusOptions__UnitIdentifier=1 \
+  -e MqttOptions__Enabled=false \
   ghcr.io/thomasgodon/solaxhub:latest
 ```
 

@@ -329,7 +329,10 @@ internal sealed class MqttWorker : BackgroundService
 
         if (_options.HasHost is false)
         {
-            _logger.LogError("MqttOptions:Enabled is true but MqttOptions:Host is not set; running without MQTT");
+            // MQTT is on by default, so this is also what a hub that does not use MQTT says: a
+            // warning that tells what to do, not an error.
+            _logger.LogWarning("MQTT is on, but MqttOptions:Host is not set; running without MQTT. " +
+                               "Set MqttOptions__Host to your broker, or MqttOptions__Enabled=false if you do not use MQTT");
             return false;
         }
 

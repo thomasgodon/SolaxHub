@@ -312,9 +312,12 @@
         : (d.connections.knx.connected ? { cls: "ok", text: "connected" } : { cls: "bad", text: "disconnected" }));
       setConn("dot-udp", "st-udp", d.connections.udp.enabled
         ? { cls: "ok", text: "enabled" } : { cls: "off", text: "disabled" });
+      // MQTT is on by default: on without a broker host is "not configured", not a lost connection.
       setConn("dot-mqtt", "st-mqtt", !d.connections.mqtt.enabled
         ? { cls: "off", text: "disabled" }
-        : (d.connections.mqtt.connected ? { cls: "ok", text: "connected" } : { cls: "bad", text: "disconnected" }));
+        : !d.connections.mqtt.configured
+          ? { cls: "off", text: "not configured" }
+          : (d.connections.mqtt.connected ? { cls: "ok", text: "connected" } : { cls: "bad", text: "disconnected" }));
 
       // solar (hero shows combined PV power across both strings)
       $("solar-power").textContent = fmt(d.solar.powerTotal);

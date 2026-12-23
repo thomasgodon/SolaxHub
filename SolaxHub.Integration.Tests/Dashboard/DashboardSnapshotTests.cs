@@ -35,18 +35,24 @@ public class DashboardSnapshotTests
     }
 
     [Theory]
-    [InlineData(false, false, "\"mqtt\":{\"enabled\":false,\"connected\":false}")]
-    [InlineData(false, true, "\"mqtt\":{\"enabled\":false,\"connected\":false}")]
-    [InlineData(true, false, "\"mqtt\":{\"enabled\":true,\"connected\":false}")]
-    [InlineData(true, true, "\"mqtt\":{\"enabled\":true,\"connected\":true}")]
-    public async Task Given_Mqtt_State_When_Inverter_Data_Refreshed_Then_Snapshot_Shows_Disabled_Connected_Or_Disconnected(
-        bool enabled, bool connected, string expected)
+    [InlineData(false, "broker.example.lan", false, "\"mqtt\":{\"enabled\":false,\"configured\":false,\"connected\":false}")]
+    [InlineData(false, "broker.example.lan", true, "\"mqtt\":{\"enabled\":false,\"configured\":false,\"connected\":false}")]
+    [InlineData(true, null, false, "\"mqtt\":{\"enabled\":true,\"configured\":false,\"connected\":false}")]   // the default
+    [InlineData(true, null, true, "\"mqtt\":{\"enabled\":true,\"configured\":false,\"connected\":false}")]
+    [InlineData(true, "broker.example.lan", false, "\"mqtt\":{\"enabled\":true,\"configured\":true,\"connected\":false}")]
+    [InlineData(true, "broker.example.lan", true, "\"mqtt\":{\"enabled\":true,\"configured\":true,\"connected\":true}")]
+    public async Task Given_Mqtt_State_When_Inverter_Data_Refreshed_Then_Snapshot_Shows_Disabled_Not_Configured_Connected_Or_Disconnected(
+        bool enabled, string? host, bool connected, string expected)
     {
         // Arrange
         var fixture = new SolaxHubFixture(services =>
         {
             services.Configure<DashboardOptions>(o => o.Enabled = true);
-            services.Configure<MqttOptions>(o => o.Enabled = enabled);
+            services.Configure<MqttOptions>(o =>
+            {
+                o.Enabled = enabled;
+                o.Host = host;
+            });
         });
         fixture.ServiceProvider.GetRequiredService<Mock<IMqttBrokerClient>>()
             .SetupGet(c => c.IsConnected).Returns(connected);

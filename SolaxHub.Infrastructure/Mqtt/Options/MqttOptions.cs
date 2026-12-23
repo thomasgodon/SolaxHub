@@ -9,10 +9,10 @@ internal class MqttOptions
     public const string DefaultTopicPrefix = "solaxhub";
     public const string DefaultDiscoveryPrefix = "homeassistant";
 
-    /// <summary>Switch for the whole MQTT output.</summary>
-    public bool Enabled { get; set; }
+    /// <summary>Switch for the whole MQTT output. On by default: MQTT is the hub's main output.</summary>
+    public bool Enabled { get; set; } = true;
 
-    /// <summary>Broker host. Required when enabled; without it the hub logs one error and runs without MQTT.</summary>
+    /// <summary>Broker host. Without it the hub logs one warning and runs without MQTT (see <see cref="IsActive"/>).</summary>
     public string? Host { get; set; }
 
     /// <summary>Broker port. Not set: 1883, or 8883 when <see cref="UseTls"/> is on.</summary>
@@ -50,6 +50,12 @@ internal class MqttOptions
     public TimeSpan HeartbeatInterval { get; set; } = TimeSpan.FromMinutes(1);
 
     public bool HasHost => string.IsNullOrWhiteSpace(Host) is false;
+
+    /// <summary>
+    /// MQTT is on and has a broker to go to. On without a host (the state of a hub that was never
+    /// given a broker, since MQTT is on by default) nothing is built, queued or connected.
+    /// </summary>
+    public bool IsActive => Enabled && HasHost;
 
     public bool HasPassword => string.IsNullOrEmpty(Password) is false;
 
