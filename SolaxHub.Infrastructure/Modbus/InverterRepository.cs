@@ -73,6 +73,16 @@ internal sealed class InverterRepository : IInverterRepository
         new(Input, InputRegisters.GridPowerT),
     ];
 
+    // TEMPORARY: the candidates of the register map, read and logged raw (see CandidateRegisters).
+    private static readonly RegisterField[] AllHoldingFields =
+        [.. HoldingFields, .. CandidateRegisters.Fields(Holding, threePhase: true)];
+
+    private static readonly RegisterField[] AllInputFields =
+        [.. InputFields, .. CandidateRegisters.Fields(Input, threePhase: false)];
+
+    private static readonly RegisterField[] AllThreePhaseInputFields =
+        [.. ThreePhaseInputFields, .. CandidateRegisters.Fields(Input, threePhase: true)];
+
     private static readonly TimeSpan StatisticsInterval = TimeSpan.FromMinutes(5);
 
     private readonly ISolaxModbusClient _client;
@@ -80,6 +90,7 @@ internal sealed class InverterRepository : IInverterRepository
     private readonly ILogger<InverterRepository> _logger;
 
     private ushort? _protocolVersion;
+    private int _loggedConnection = -1;
     private long _statisticsStarted = Stopwatch.GetTimestamp();
     private long _statisticsRequests;
     private int _polls;
@@ -99,13 +110,14 @@ internal sealed class InverterRepository : IInverterRepository
         var image = new RegisterImage();
 
         // Holding registers first: the serial number says whether the per-phase registers exist.
-        await _reader.ReadAsync(image, Holding, HoldingFields, cancellationToken);
+        await _reader.ReadAsync(image, Holding, AllHoldingFields, cancellationToken);
         string serialNumber = image.Ascii(Holding, HoldingRegisters.SeriesNumber, 7);
         bool threePhase = IsThreePhaseSerial(serialNumber);
 
-        await _reader.ReadAsync(image, Input, threePhase ? ThreePhaseInputFields : InputFields, cancellationToken);
+        await _reader.ReadAsync(image, Input, threePhase ? AllThreePhaseInputFields : AllInputFields, cancellationToken);
 
         var snapshot = Decode(image, serialNumber, threePhase);
+        LogRegisters(image);
         RecordPoll(Stopwatch.GetElapsedTime(started), snapshot.ModbusProtocolVersion);
         return snapshot;
     }
@@ -208,6 +220,22 @@ internal sealed class InverterRepository : IInverterRepository
             LockStateCode: lockStateCode,
             ModbusProtocolVersion: protocolVersion
         );
+    }
+
+    /// <summary>
+    /// Once per connection: every register the poll delivered, raw. The serial number and the
+    /// registration codes are left out (a registration code pairs the inverter with a cloud account).
+    /// </summary>
+    private void LogRegisters(RegisterImage image)
+    {
+        if (_loggedConnection == _client.ConnectionCount)
+            return;
+
+        _loggedConnection = _client.ConnectionCount;
+        foreach (var line in image.Dump(Holding, a => a <= 0x0006 || a is >= 0x00AA and <= 0x00B3))
+            _logger.LogInformation("Holding registers {Registers}", line);
+        foreach (var line in image.Dump(Input, _ => false))
+            _logger.LogInformation("Input registers {Registers}", line);
     }
 
     /// <summary>One grid phase (current + power) of a three-phase inverter.</summary>

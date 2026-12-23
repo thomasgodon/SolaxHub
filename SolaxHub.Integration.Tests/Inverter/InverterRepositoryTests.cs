@@ -461,8 +461,8 @@ public class InverterRepositoryTests
 
         await ReadAsync(bank);
 
-        // One request per value used to be 40.
-        bank.Requests.Should().HaveCountLessThanOrEqualTo(10);
+        // One request per value used to be 40; the whole register map is some 230 values.
+        bank.Requests.Should().HaveCountLessThanOrEqualTo(14, "that is {0}", string.Join(", ", bank.Requests));
         bank.Requests.Should().OnlyContain(r => r.Count <= RegisterBlockReader.MaxBlockSize);
     }
 

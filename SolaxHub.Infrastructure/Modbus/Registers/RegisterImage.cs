@@ -73,6 +73,48 @@ internal sealed class RegisterImage
         return Encoding.ASCII.GetString(bytes);
     }
 
+    /// <summary>
+    /// Everything delivered, as hexadecimal words: one line per run of neighbouring registers, at
+    /// most 16 to a line, each line starting with the address of its first register. A register
+    /// <paramref name="isPrivate"/> names is not shown when it holds text.
+    /// </summary>
+    public IEnumerable<string> Dump(RegisterKind kind, Func<ushort, bool> isPrivate)
+    {
+        const int perLine = 16;
+        var (values, has) = Bank(kind);
+        var line = new StringBuilder();
+        var count = 0;
+
+        for (var address = 0; address < Size; address++)
+        {
+            if (has[address] is false || count == perLine)
+            {
+                if (count > 0)
+                    yield return line.ToString();
+                line.Clear();
+                count = 0;
+            }
+
+            if (has[address] is false)
+                continue;
+
+            if (count == 0)
+                line.Append("0x").Append(address.ToString("X4")).Append(':');
+
+            var hidden = isPrivate((ushort)address) && IsText(values[address]);
+            line.Append(' ').Append(hidden ? "...." : values[address].ToString("X4"));
+            count++;
+        }
+
+        if (count > 0)
+            yield return line.ToString();
+    }
+
+    private static bool IsText(ushort register)
+        => IsPrintable((byte)(register >> 8)) && IsPrintable((byte)register);
+
+    private static bool IsPrintable(byte value) => value is >= 0x20 and <= 0x7E;
+
     private (ushort[] Values, bool[] Has) Bank(RegisterKind kind)
         => kind is RegisterKind.Input ? (_input, _hasInput) : (_holding, _hasHolding);
 }

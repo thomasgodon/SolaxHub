@@ -261,4 +261,33 @@ public class RegisterBlockReaderTests
         var act = () => image.U16(Input, 0x12);
         act.Should().Throw<RegisterUnavailableException>();
     }
+
+    [Fact]
+    public void Given_An_Image_Then_The_Dump_Has_One_Line_Per_Run_And_Hides_Private_Text()
+    {
+        // Arrange — two runs; the second starts with a private register holding text ("H4")
+        var image = new RegisterImage();
+        image.Store(RegisterKind.Holding, 0x0010, 2, [0x00, 0x07, 0xFF, 0xFE]);
+        image.Store(RegisterKind.Holding, 0x0020, 2, [0x48, 0x34, 0x00, 0x01]);
+
+        // Act
+        var lines = image.Dump(RegisterKind.Holding, address => address >= 0x0020).ToList();
+
+        // Assert — a private register that holds a number, not text, is shown
+        lines.Should().Equal("0x0010: 0007 FFFE", "0x0020: .... 0001");
+        image.Dump(RegisterKind.Input, _ => false).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Given_A_Long_Run_Then_The_Dump_Breaks_It_Every_16_Registers()
+    {
+        var image = new RegisterImage();
+        image.Store(RegisterKind.Input, 0x0000, 18, new byte[36]);
+
+        var lines = image.Dump(RegisterKind.Input, _ => false).ToList();
+
+        lines.Should().HaveCount(2);
+        lines[0].Should().StartWith("0x0000:").And.HaveLength(7 + 16 * 5);
+        lines[1].Should().Be("0x0010: 0000 0000");
+    }
 }
