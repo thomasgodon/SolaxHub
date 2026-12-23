@@ -76,6 +76,8 @@ Solax inverter (Modbus TCP)
 
 **Configuration** (`appsettings.json`, or environment variables `Section__Key`): `ModbusOptions` (host, port, unit identifier, poll interval; the only required section), `InverterOptions` (what the installation has), `MqttOptions`, `KnxOptions`, `UdpOptions`, `DashboardOptions`. Every output is gated by an `Enabled` flag, is off unless enabled (the dashboard is on in the shipped `appsettings.json`), and its whole section may be absent. Handlers return early when their output is disabled.
 
+**Solax domain knowledge** (register reference, use modes, VPP remote control) is the `solax-power` skill. It lives in the plugin marketplace `thomasgodon/claude-skills` (`/plugin marketplace add thomasgodon/claude-skills`, `/plugin install solax-power@thomasgodon`), not in this repository. What was checked on a real inverter goes into that skill's `references/register-reference.md` as well as into `RegisterCatalog`.
+
 ## General
 - Target .NET 10.0 for all projects.
 - Enable nullable reference types and implicit usings.

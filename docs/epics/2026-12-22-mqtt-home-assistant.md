@@ -402,7 +402,7 @@ The hub unlocks the inverter by itself on every connect
 (`SolaxHub/Workers/InverterPollingWorker.cs:65-69`). The lock state is not a command.
 
 **`use_mode`** (read: input register `0x008B`; write: holding register `0x001F`; Gen4 codes
-per `.claude/skills/solax-power/references/use-modes.md:61-72`)
+per `thomasgodon/claude-skills: plugins/solax-power/skills/solax-power/references/use-modes.md:61-72`)
 
 | Code | Value | Offered as an option |
 |---|---|---|
@@ -413,7 +413,7 @@ per `.claude/skills/solax-power/references/use-modes.md:61-72`)
 | 4, 5 | none (`null`): peak shaving and smart schedule per the same reference | no, see decision 10c |
 
 **`power_control_mode`** (read: input register `0x0100`; write: block at `0x007C`; names per
-`.claude/skills/solax-power/references/vpp.md:9-22`)
+`thomasgodon/claude-skills: plugins/solax-power/skills/solax-power/references/vpp.md:9-22`)
 
 | Code | Value | Offered as an option |
 |---|---|---|
@@ -441,7 +441,7 @@ rating, for three reasons: the hub reads no rated power today and this repo's re
 reference lists no register for it; guessing it from the serial prefix would be unverified;
 and the limit that matters is often the grid connection, not the inverter. The default is
 30000 W, the range of the protocol
-(`.claude/skills/solax-power/references/vpp.md:204`); the README tells the user to set it to
+(`thomasgodon/claude-skills: plugins/solax-power/skills/solax-power/references/vpp.md:204`); the README tells the user to set it to
 the inverter's rating or lower. See decision 10f.
 
 The power target is the grid port power in `power_control` mode: **positive = import from the
@@ -463,7 +463,7 @@ Rules from the contract that matter here:
 - the session is clean, so nothing is delivered late after a reconnect.
 
 **Why the use mode is different.** The use-mode register is stored in EEPROM
-(`.claude/skills/solax-power/references/use-modes.md:144`: about 100,000 write cycles, a few
+(`thomasgodon/claude-skills: plugins/solax-power/skills/solax-power/references/use-modes.md:144`: about 100,000 write cycles, a few
 writes a day at most). So the hub compares with the value read back and writes only on a
 difference. No use-mode write happens before the first successful poll. This comparison needs
 the mapping of decision 10c to be the same in both directions.
@@ -481,7 +481,7 @@ const ushort waitTimeout = 90; // watchdog: inverter exits VPP if no new command
 ```
 
 (`InverterRepository.cs:237-238`.) These writes are not stored in EEPROM
-(`.claude/skills/solax-power/references/vpp.md:3`), so repeating them costs nothing.
+(`thomasgodon/claude-skills: plugins/solax-power/skills/solax-power/references/vpp.md:3`), so repeating them costs nothing.
 
 What a controller must do:
 
@@ -1022,7 +1022,7 @@ the keep-alive only works over MQTT.
 **Evidence.** The enum stops at 8 (`SolaxHub.Domain/Inverter/PowerControlMode.cs:3-14`). The
 hub writes the legacy block at `0x7C` (`InverterRepository.cs:232, 246`), which this repo's
 reference documents for modes 0 to 7 only
-(`.claude/skills/solax-power/references/vpp.md:87-88`); the same file calls modes 11 and 12
+(`thomasgodon/claude-skills: plugins/solax-power/skills/solax-power/references/vpp.md:87-88`); the same file calls modes 11 and 12
 unverified (`:26`). `README.md:114` lists mode 12 as supported. Today the KNX byte is cast to
 the enum without a check (`KnxWriteValueRequestHandler.cs:56`), so any number, 12 included, is
 written to the register as it is. Whether the inverter accepts 12 there is unverified.
@@ -1048,7 +1048,7 @@ written to the register as it is. Whether the inverter accepts 12 there is unver
   `ForceTimeUse = 1`, `FeedInPriority = 3` (`SolaxHub.Domain/Inverter/InverterUseMode.cs:3-10`).
 - This repo's reference says that on Gen4 both registers use 1 = feed-in priority and
   3 = manual, that "force time use" does not exist on Gen4, and that the enum's numbering is
-  the Gen2/Gen3 one (`.claude/skills/solax-power/references/use-modes.md:50-72`).
+  the Gen2/Gen3 one (`thomasgodon/claude-skills: plugins/solax-power/skills/solax-power/references/use-modes.md:50-72`).
 
 **What the code says should happen today** (unverified on an inverter): asking for
 `FeedInPriority` writes 3, which is manual mode on Gen4, and it reads back as `ForceTimeUse`.
@@ -1084,7 +1084,7 @@ and every repeat is an EEPROM write.
   `BatteryState.cs:11` for the current.
 
 This repo's register reference says positive = charging, negative = discharging
-(`.claude/skills/solax-power/references/battery.md:10`, `register-reference.md:34`), and the
+(`thomasgodon/claude-skills: plugins/solax-power/skills/solax-power/references/battery.md:10`, `register-reference.md:34`), and the
 register is named `BatPowerCharge1` (`SolaxHub.Infrastructure/Modbus/Registers/InputRegisters.cs:19`).
 
 **Recommendation.** Publish the inverter's own value: **positive = charging**. It is what the
