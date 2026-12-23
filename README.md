@@ -19,6 +19,14 @@ All settings live in `appsettings.json`.
 
 Only the Modbus section is required. Every output (MQTT, KNX, UDP, dashboard) is optional: leave its whole section out when you do not use it. An output that fails (a host that does not resolve, a bus that is down) is logged and never stops the other outputs or the poll cycle.
 
+How a poll works:
+
+- The hub polls, then waits `PollInterval` before the next poll, so one cycle is the poll time plus the interval.
+- Registers are read in blocks of up to 100, not one request per value: a poll is a handful of requests.
+- When the inverter's firmware refuses a block, the hub splits it until it has found the part that is refused, logs that once as a warning, and reads around it from then on. Only the values in that part are missing. This is forgotten when the connection is made again, so a firmware update is picked up.
+- A value the outputs cannot do without (for example the state of charge) is not optional: when the inverter does not deliver it, that poll fails and nothing is published.
+- Every 5 minutes the hub logs how many requests a poll needs and how long it takes.
+
 ## KNX Integration
 
 KNX is off by default and needs no configuration while it is off: the shipped `appsettings.json` has no `KnxOptions` section. To use it, add the section, enable it and fill in your tunnel connection details:

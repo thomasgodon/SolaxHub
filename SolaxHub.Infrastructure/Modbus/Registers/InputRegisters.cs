@@ -44,7 +44,6 @@ internal static class InputRegisters
     public const ushort SolarChargerUseMode = 0x008B;
     public const ushort SolarEnergyTotal = 0x0094;
     public const ushort SolarEnergyToday = 0x0096;
-    public const ushort RegistrationCodeLan = 0x00AF;
     public const ushort RadiatorTemperature = 0x00BE;
     public const ushort ModbusPowerControl = 0x0100;
 }

@@ -1,69 +1,54 @@
 using FluentAssertions;
-using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using SolaxHub.Domain.Inverter;
 using SolaxHub.Infrastructure.Modbus;
 using SolaxHub.Infrastructure.Modbus.Client;
-using SolaxHub.Infrastructure.Modbus.Options;
 using SolaxHub.Infrastructure.Modbus.Registers;
+using SolaxHub.Integration.Tests.Fixtures;
 using Xunit;
 
 namespace SolaxHub.Integration.Tests.Inverter;
 
+/// <summary>
+/// The register mapping: which register, which width, signed or not, which scale. The repository
+/// reads in blocks, so the tests fill a register bank and look at the snapshot, not at requests.
+/// Values are given as the bytes on the wire (two per register, high byte first).
+/// </summary>
 public class InverterRepositoryTests
 {
-    private static InverterRepository BuildRepository(Mock<ISolaxModbusClient> clientMock)
-        => new(clientMock.Object);
+    private static InverterRepository BuildRepository(ISolaxModbusClient client)
+        => new(client, NullLogger<InverterRepository>.Instance);
 
-    private static Mock<ISolaxModbusClient> CreateClientMock(Action<Mock<ISolaxModbusClient>>? configure = null)
+    private static async Task<InverterSnapshot> ReadAsync(ModbusRegisterBank bank)
     {
-        var mock = new Mock<ISolaxModbusClient>();
-        // Default: all reads return 14 zero bytes (sufficient for all register reads)
-        mock.Setup(c => c.ReadInputRegistersAsync(It.IsAny<ushort>(), It.IsAny<ushort>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Memory<byte>(new byte[14]));
-        mock.Setup(c => c.ReadHoldingRegistersAsync(It.IsAny<ushort>(), It.IsAny<ushort>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Memory<byte>(new byte[14]));
-        configure?.Invoke(mock);
-        return mock;
+        var snapshot = await BuildRepository(bank.Client).ReadSnapshotAsync(CancellationToken.None);
+        bank.Mock.VerifyAll();
+        return snapshot;
     }
 
     [Fact]
     public async Task Given_BatteryCapacity_Register_Should_Parse_Correctly()
     {
         // Arrange
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.BatteryCapacity), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0, 50])));
-
-        var repo = BuildRepository(clientMock);
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.BatteryCapacity, 0, 50);
 
         // Act
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+        var snapshot = await ReadAsync(bank);
 
         // Assert
         snapshot.Battery.Capacity.Should().Be(50);
-        clientMock.VerifyAll();
     }
 
     [Theory]
     [InlineData(255, 59, -197)]
     public async Task Given_BatteryPower_Register_Should_Parse_Correctly(byte hi, byte lo, int expected)
     {
-        // Arrange
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.BatPowerCharge1), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([hi, lo])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.BatPowerCharge1, hi, lo);
 
-        var repo = BuildRepository(clientMock);
+        var snapshot = await ReadAsync(bank);
 
-        // Act
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
-
-        // Assert
         snapshot.Battery.Power.Should().Be(expected);
-        clientMock.VerifyAll();
     }
 
     [Theory]
@@ -71,53 +56,43 @@ public class InverterRepositoryTests
     [InlineData(0x09, 0x20, 234)]   // raw 2336 → 233.6 → 234 V
     public async Task Given_GridVoltage_Register_Should_Decode_U16_In_Whole_Volts(byte hi, byte lo, int expected)
     {
-        // Arrange
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.GridVoltage), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([hi, lo])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.GridVoltage, hi, lo);
 
-        var repo = BuildRepository(clientMock);
+        var snapshot = await ReadAsync(bank);
 
-        // Act
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
-
-        // Assert
         snapshot.InverterVoltage.Should().Be((ushort)expected);
-        clientMock.VerifyAll();
+    }
+
+    [Theory]
+    [InlineData(0x00, 0x64, 100)]
+    [InlineData(0xFF, 0x38, -200)]   // signed: the inverter draws from the grid side
+    public async Task Given_GridPower_Register_Should_Decode_S16(byte hi, byte lo, int expected)
+    {
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.GridPower, hi, lo);
+
+        var snapshot = await ReadAsync(bank);
+
+        snapshot.InverterPower.Should().Be(expected);
     }
 
     [Fact]
     public async Task Given_Pv_Voltage_And_Current_Registers_Should_Decode_Full_U16()
     {
         // Arrange — values above 255 prove both bytes are used
-        var clientMock = CreateClientMock(m =>
-        {
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.PvVoltage1), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0x0E, 0x10]));   // 3600 → 360.0 V
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.PvCurrent1), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0x00, 0x7B]));   // 123 → 12.3 A
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.PvVoltage2), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0x0C, 0x80]));   // 3200 → 320.0 V
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.PvCurrent2), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0x01, 0x2C]));   // 300 → 30.0 A
-        });
-
-        var repo = BuildRepository(clientMock);
+        var bank = new ModbusRegisterBank()
+            .SetInputBytes(InputRegisters.PvVoltage1, 0x0E, 0x10)    // 3600 → 360.0 V
+            .SetInputBytes(InputRegisters.PvCurrent1, 0x00, 0x7B)    // 123 → 12.3 A
+            .SetInputBytes(InputRegisters.PvVoltage2, 0x0C, 0x80)    // 3200 → 320.0 V
+            .SetInputBytes(InputRegisters.PvCurrent2, 0x01, 0x2C);   // 300 → 30.0 A
 
         // Act
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+        var snapshot = await ReadAsync(bank);
 
         // Assert
         snapshot.Solar.Voltage1.Should().Be(3600);
         snapshot.Solar.Current1.Should().Be(123);
         snapshot.Solar.Voltage2.Should().Be(3200);
         snapshot.Solar.Current2.Should().Be(300);
-        clientMock.VerifyAll();
     }
 
     [Theory]
@@ -129,20 +104,11 @@ public class InverterRepositoryTests
     [InlineData(13, InverterStatus.GenRunMode)]
     public async Task Given_RunMode_Register_Should_Parse_InverterStatus(byte rawValue, InverterStatus expected)
     {
-        // Arrange
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.RunMode), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0, rawValue])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.RunMode, 0, rawValue);
 
-        var repo = BuildRepository(clientMock);
+        var snapshot = await ReadAsync(bank);
 
-        // Act
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
-
-        // Assert
         snapshot.Status.Should().Be(expected);
-        clientMock.VerifyAll();
     }
 
     [Theory]
@@ -151,20 +117,11 @@ public class InverterRepositoryTests
     [InlineData(2, LockState.UnlockedAdvanced)]
     public async Task Given_LockState_Register_Should_Parse_Correctly(byte rawValue, LockState expected)
     {
-        // Arrange
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.LockState), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0, rawValue])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.LockState, 0, rawValue);
 
-        var repo = BuildRepository(clientMock);
+        var snapshot = await ReadAsync(bank);
 
-        // Act
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
-
-        // Assert
         snapshot.LockState.Should().Be(expected);
-        clientMock.VerifyAll();
     }
 
     [Theory]
@@ -174,17 +131,11 @@ public class InverterRepositoryTests
     [InlineData(7)]   // not a known state: the enum falls back to Locked, the raw code is kept
     public async Task Given_LockState_Register_Should_Keep_The_Raw_Code(byte rawValue)
     {
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.LockState), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0, rawValue])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.LockState, 0, rawValue);
 
-        var repo = BuildRepository(clientMock);
-
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+        var snapshot = await ReadAsync(bank);
 
         snapshot.LockStateCode.Should().Be(rawValue);
-        clientMock.VerifyAll();
     }
 
     [Theory]
@@ -196,19 +147,13 @@ public class InverterRepositoryTests
     [InlineData(5, InverterUseMode.Unknown)]
     public async Task Given_UseMode_Register_Should_Keep_The_Raw_Code_Next_To_The_Enum(byte rawValue, InverterUseMode expected)
     {
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.SolarChargerUseMode), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0, rawValue])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.SolarChargerUseMode, 0, rawValue);
 
-        var repo = BuildRepository(clientMock);
-
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+        var snapshot = await ReadAsync(bank);
 
         // The enum (what KNX and UDP send) is unchanged; the raw code is what MQTT publishes.
         snapshot.UseMode.Should().Be(expected);
         snapshot.UseModeCode.Should().Be(rawValue);
-        clientMock.VerifyAll();
     }
 
     [Theory]
@@ -226,7 +171,7 @@ public class InverterRepositoryTests
                 It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
-        var repo = BuildRepository(clientMock);
+        var repo = BuildRepository(clientMock.Object);
 
         // Act
         await repo.SetUseModeCodeAsync(code, CancellationToken.None);
@@ -239,23 +184,14 @@ public class InverterRepositoryTests
 
     [Theory]
     [InlineData(new byte[] { 0x00, 0x19 }, 2.5)]   // raw 25 → 2.5 kWh
-    [InlineData(new byte[] { 0x01, 0x2C }, 30.0)]  // raw 300 → 30.0 kWh (old code would return 0.1)
+    [InlineData(new byte[] { 0x01, 0x2C }, 30.0)]  // raw 300 → 30.0 kWh (a one-byte read would give 4.4)
     public async Task Given_SolarEnergyToday_Register_Should_Decode_BigEndian_U16_Scale_0_1(byte[] wireBytes, double expected)
     {
-        // Arrange
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.SolarEnergyToday), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>(wireBytes)));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.SolarEnergyToday, wireBytes);
 
-        var repo = BuildRepository(clientMock);
+        var snapshot = await ReadAsync(bank);
 
-        // Act
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
-
-        // Assert
         snapshot.Solar.EnergyToday.Should().Be(expected);
-        clientMock.VerifyAll();
     }
 
     [Fact]
@@ -263,57 +199,45 @@ public class InverterRepositoryTests
     {
         // reg0 (low word) = 0xA37B, reg1 (high word) = 0x0001
         // raw = 0x0001_A37B = 107387 → × 0.1 = 10738.7 kWh
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.SolarEnergyTotal), It.Is<ushort>(q => q == 2), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0xA3, 0x7B, 0x00, 0x01])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.SolarEnergyTotal, 0xA3, 0x7B, 0x00, 0x01);
 
-        var repo = BuildRepository(clientMock);
+        var snapshot = await ReadAsync(bank);
 
-        // Act
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
-
-        // Assert
         snapshot.Solar.EnergyTotal.Should().Be(10738.7);
-        clientMock.VerifyAll();
     }
 
     [Fact]
     public async Task Given_FeedInEnergy_Register_Should_Decode_SwappedWord_Scale_0_01()
     {
         // reg0 (low word) = 0x2710, reg1 (high word) = 0x0000 → raw = 10000 → × 0.01 = 100.0 kWh
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.FeedInEnergy), It.Is<ushort>(q => q == 2), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0x27, 0x10, 0x00, 0x00])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.FeedInEnergy, 0x27, 0x10, 0x00, 0x00);
 
-        var repo = BuildRepository(clientMock);
+        var snapshot = await ReadAsync(bank);
 
-        // Act
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
-
-        // Assert
         snapshot.Grid.FeedInEnergy.Should().Be(100.0);
-        clientMock.VerifyAll();
     }
 
     [Fact]
     public async Task Given_ConsumeEnergyTotal_Register_Should_Decode_SwappedWord_Scale_0_01()
     {
         // reg0 (low word) = 0x86A0, reg1 (high word) = 0x0001 → raw = 0x0001_86A0 = 100000 → × 0.01 = 1000.0 kWh
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.ConsumeEnergyTotal), It.Is<ushort>(q => q == 2), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0x86, 0xA0, 0x00, 0x01])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.ConsumeEnergyTotal, 0x86, 0xA0, 0x00, 0x01);
 
-        var repo = BuildRepository(clientMock);
+        var snapshot = await ReadAsync(bank);
 
-        // Act
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
-
-        // Assert
         snapshot.Grid.ConsumeEnergy.Should().Be(1000.0);
-        clientMock.VerifyAll();
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x01, 0xF4, 0x00, 0x00 }, 500)]      // exporting 500 W
+    [InlineData(new byte[] { 0xFD, 0xFB, 0xFF, 0xFF }, -517)]     // importing 517 W: both words carry the sign
+    public async Task Given_FeedInPower_Registers_Should_Decode_SwappedWord_S32(byte[] wireBytes, int expected)
+    {
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.FeedInPower, wireBytes);
+
+        var snapshot = await ReadAsync(bank);
+
+        snapshot.Grid.FeedInPower.Should().Be(expected);
     }
 
     // Battery lifetime totals are U32 (LSB register first), ×0.1 kWh. A single-register U16 read
@@ -330,89 +254,64 @@ public class InverterRepositoryTests
     [MemberData(nameof(BatteryEnergyTotalCases))]
     public async Task Given_BatteryOutputEnergyTotal_Registers_Should_Decode_SwappedWord_U32_Scale_0_1(byte[] wireBytes, double expected)
     {
-        // Arrange
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.OutputEnergyChargeTotal), It.Is<ushort>(q => q == 2), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>(wireBytes)));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.OutputEnergyChargeTotal, wireBytes);
 
-        var repo = BuildRepository(clientMock);
+        var snapshot = await ReadAsync(bank);
 
-        // Act
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
-
-        // Assert
         snapshot.Battery.OutputTotal.Should().Be(expected);
-        clientMock.VerifyAll();
     }
 
     [Theory]
     [MemberData(nameof(BatteryEnergyTotalCases))]
     public async Task Given_BatteryInputEnergyTotal_Registers_Should_Decode_SwappedWord_U32_Scale_0_1(byte[] wireBytes, double expected)
     {
-        // Arrange
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.InputEnergyChargeTotal), It.Is<ushort>(q => q == 2), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>(wireBytes)));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.InputEnergyChargeTotal, wireBytes);
 
-        var repo = BuildRepository(clientMock);
+        var snapshot = await ReadAsync(bank);
 
-        // Act
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
-
-        // Assert
         snapshot.Battery.InputTotal.Should().Be(expected);
-        clientMock.VerifyAll();
     }
 
     [Fact]
-    public async Task Given_BatteryEnergyTotals_Should_Not_Read_As_Single_Register()
+    public async Task Given_Neighbouring_Battery_Counters_Should_Not_Bleed_Into_Each_Other()
     {
-        // Guard against regressing to a 1-register (U16) read of either total.
-        var clientMock = CreateClientMock();
-        var repo = BuildRepository(clientMock);
+        // 0x1D-0x1E discharge total, 0x1F BMS warning, 0x20 discharge today, 0x21-0x22 charge total, 0x23 charge today
+        var bank = new ModbusRegisterBank()
+            .SetInput(InputRegisters.OutputEnergyChargeTotal, 32330, 0)
+            .SetInput(InputRegisters.BmsWarning, 7)
+            .SetInput(InputRegisters.OutputEnergyChargeToday, 12)
+            .SetInput(InputRegisters.InputEnergyChargeTotal, 10804, 1)
+            .SetInput(InputRegisters.InputEnergyChargeToday, 15);
 
-        await repo.ReadSnapshotAsync(CancellationToken.None);
+        var snapshot = await ReadAsync(bank);
 
-        clientMock.Verify(c => c.ReadInputRegistersAsync(InputRegisters.OutputEnergyChargeTotal, 1, It.IsAny<CancellationToken>()), Times.Never);
-        clientMock.Verify(c => c.ReadInputRegistersAsync(InputRegisters.InputEnergyChargeTotal, 1, It.IsAny<CancellationToken>()), Times.Never);
-        clientMock.Verify(c => c.ReadInputRegistersAsync(InputRegisters.OutputEnergyChargeTotal, 2, It.IsAny<CancellationToken>()), Times.Once);
-        clientMock.Verify(c => c.ReadInputRegistersAsync(InputRegisters.InputEnergyChargeTotal, 2, It.IsAny<CancellationToken>()), Times.Once);
+        snapshot.Battery.OutputTotal.Should().Be(3233.0);
+        snapshot.Faults.BmsWarning.Should().Be(7);
+        snapshot.Battery.OutputToday.Should().Be(1.2);
+        snapshot.Battery.InputTotal.Should().Be(7634.0);
+        snapshot.Battery.InputToday.Should().Be(1.5);
     }
 
     [Fact]
     public async Task Given_PvPower2_Register_Should_Decode_BigEndian_U16()
     {
         // raw 0x0BB8 = 3000 W
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.PowerDc2), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0x0B, 0xB8])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.PowerDc2, 0x0B, 0xB8);
 
-        var repo = BuildRepository(clientMock);
-
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+        var snapshot = await ReadAsync(bank);
 
         snapshot.Solar.Power2.Should().Be(3000);
-        clientMock.VerifyAll();
     }
 
     [Fact]
     public async Task Given_BatteryVoltage_Register_Should_Decode_S16_Raw()
     {
         // raw 0x1400 = 5120 → /10 = 512.0 V on Gen4 (handler scales; repo stores raw 0.1V units)
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.BatteryVoltage), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0x14, 0x00])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.BatteryVoltage, 0x14, 0x00);
 
-        var repo = BuildRepository(clientMock);
-
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+        var snapshot = await ReadAsync(bank);
 
         snapshot.Battery.Voltage.Should().Be(5120);
-        clientMock.VerifyAll();
     }
 
     [Theory]
@@ -420,51 +319,33 @@ public class InverterRepositoryTests
     [InlineData(0xFF, 0x9C, (short)-100)]  // raw -100 → -10.0 A (discharging)
     public async Task Given_BatteryCurrent_Register_Should_Decode_S16(byte hi, byte lo, short expected)
     {
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.BatteryCurrent), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([hi, lo])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.BatteryCurrent, hi, lo);
 
-        var repo = BuildRepository(clientMock);
-
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+        var snapshot = await ReadAsync(bank);
 
         snapshot.Battery.Current.Should().Be(expected);
-        clientMock.VerifyAll();
     }
 
     [Fact]
     public async Task Given_BatteryTemperature_Register_Should_Decode_U16()
     {
         // raw 0x00FA = 250 → /10 = 25.0 °C (handler scales; repo stores raw 0.1°C units)
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.BatteryTemperature), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0x00, 0xFA])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.BatteryTemperature, 0x00, 0xFA);
 
-        var repo = BuildRepository(clientMock);
-
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+        var snapshot = await ReadAsync(bank);
 
         snapshot.Battery.Temperature.Should().Be(250);
-        clientMock.VerifyAll();
     }
 
     [Fact]
     public async Task Given_GridFrequency_Register_Should_Decode_U16()
     {
         // raw 0x1388 = 5000 → /100 = 50.00 Hz (handler scales; repo stores raw 0.01Hz units)
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.GridFrequency), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0x13, 0x88])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.GridFrequency, 0x13, 0x88);
 
-        var repo = BuildRepository(clientMock);
-
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+        var snapshot = await ReadAsync(bank);
 
         snapshot.Grid.Frequency.Should().Be(5000);
-        clientMock.VerifyAll();
     }
 
     [Theory]
@@ -472,51 +353,143 @@ public class InverterRepositoryTests
     [InlineData(0xFF, 0xFB, (short)-5)]    // raw -5 → -5 °C
     public async Task Given_InverterTemperature_Register_Should_Decode_Signed(byte hi, byte lo, short expected)
     {
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.InverterTemperature), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([hi, lo])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.InverterTemperature, hi, lo);
 
-        var repo = BuildRepository(clientMock);
-
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+        var snapshot = await ReadAsync(bank);
 
         snapshot.InverterTemperature.Should().Be(expected);
-        clientMock.VerifyAll();
     }
 
     [Fact]
     public async Task Given_EpsFrequency_Register_Should_Decode_U16()
     {
         // raw 0x1388 = 5000 → /100 = 50.00 Hz
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.EpsFrequency), It.Is<ushort>(q => q == 1), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0x13, 0x88])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.EpsFrequency, 0x13, 0x88);
 
-        var repo = BuildRepository(clientMock);
-
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+        var snapshot = await ReadAsync(bank);
 
         snapshot.Eps.Frequency.Should().Be(5000);
-        clientMock.VerifyAll();
     }
 
     [Fact]
     public async Task Given_InverterFault_Register_Should_Decode_SwappedWord_U32()
     {
         // reg0 (low word) = 0x0002, reg1 (high word) = 0x0001 → raw = 0x0001_0002 = 65538
-        var clientMock = CreateClientMock(m =>
-            m.Setup(c => c.ReadInputRegistersAsync(
-                    It.Is<ushort>(a => a == InputRegisters.InverterFault), It.Is<ushort>(q => q == 2), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new Memory<byte>([0x00, 0x02, 0x00, 0x01])));
+        var bank = new ModbusRegisterBank().SetInputBytes(InputRegisters.InverterFault, 0x00, 0x02, 0x00, 0x01);
 
-        var repo = BuildRepository(clientMock);
-
-        var snapshot = await repo.ReadSnapshotAsync(CancellationToken.None);
+        var snapshot = await ReadAsync(bank);
 
         snapshot.Faults.InverterFault.Should().Be(65538u);
         snapshot.Faults.HasFault.Should().BeTrue();
-        clientMock.VerifyAll();
+    }
+
+    [Fact]
+    public async Task Given_Serial_And_Registration_Code_Should_Decode_Ascii_As_Sent()
+    {
+        var bank = new ModbusRegisterBank()
+            .SetHoldingText(HoldingRegisters.SeriesNumber, TestSnapshots.X1Serial)
+            .SetHoldingText(HoldingRegisters.RegistrationCodeLan, "SXABCDEFGH");
+
+        var snapshot = await ReadAsync(bank);
+
+        snapshot.SerialNumber.Should().Be(TestSnapshots.X1Serial);
+        snapshot.RegistrationCode.Should().Be("SXABCDEFGH");
+    }
+
+    [Fact]
+    public async Task Given_A_Single_Phase_Serial_Should_Not_Read_The_Phase_Registers()
+    {
+        var bank = new ModbusRegisterBank().SetHoldingText(HoldingRegisters.SeriesNumber, TestSnapshots.X1Serial);
+
+        var snapshot = await ReadAsync(bank);
+
+        snapshot.Grid.PhaseR.Should().BeNull();
+        bank.Requests.Should().NotContain(r =>
+            r.Kind == RegisterKind.Input && r.Address <= InputRegisters.GridCurrentR && InputRegisters.GridCurrentR < r.End);
+    }
+
+    [Fact]
+    public async Task Given_A_Three_Phase_Serial_Should_Decode_Current_And_Power_Per_Phase()
+    {
+        var bank = new ModbusRegisterBank()
+            .SetHoldingText(HoldingRegisters.SeriesNumber, "H34A10I1234567")
+            .SetInput(InputRegisters.GridCurrentR, 21).SetInput(InputRegisters.GridPowerR, 480)
+            .SetInput(InputRegisters.GridCurrentS, 0xFFF6).SetInput(InputRegisters.GridPowerS, 0xFF38)   // -1.0 A, -200 W
+            .SetInput(InputRegisters.GridCurrentT, 5).SetInput(InputRegisters.GridPowerT, 110);
+
+        var snapshot = await ReadAsync(bank);
+
+        snapshot.Grid.PhaseR.Should().Be(new GridPhase(21, 480));
+        snapshot.Grid.PhaseS.Should().Be(new GridPhase(-10, -200));
+        snapshot.Grid.PhaseT.Should().Be(new GridPhase(5, 110));
+    }
+
+    [Fact]
+    public async Task Given_One_Poll_Should_Need_A_Handful_Of_Requests_Not_One_Per_Value()
+    {
+        var bank = new ModbusRegisterBank();
+
+        await ReadAsync(bank);
+
+        // One request per value used to be 40.
+        bank.Requests.Should().HaveCountLessThanOrEqualTo(10);
+        bank.Requests.Should().OnlyContain(r => r.Count <= RegisterBlockReader.MaxBlockSize);
+    }
+
+    [Theory]
+    [InlineData(100)]
+    [InlineData(0)]
+    public async Task Given_The_Protocol_Version_Register_Should_Carry_It_In_The_Snapshot(ushort version)
+    {
+        var bank = new ModbusRegisterBank().SetHolding(HoldingRegisters.ModbusProtocolVersion, version);
+
+        var snapshot = await ReadAsync(bank);
+
+        snapshot.ModbusProtocolVersion.Should().Be(version);
+    }
+
+    [Fact]
+    public async Task Given_A_Firmware_Without_Protocol_Version_And_Registration_Code_Should_Still_Deliver_Everything_Else()
+    {
+        // Arrange — two optional registers this firmware does not have
+        var bank = new ModbusRegisterBank()
+            .SetHoldingText(HoldingRegisters.SeriesNumber, TestSnapshots.X1Serial)
+            .SetInput(InputRegisters.BatteryCapacity, 77);
+        bank.RefusedHolding.Add(HoldingRegisters.ModbusProtocolVersion);
+        bank.RefusedHolding.Add(HoldingRegisters.RegistrationCodeLan);
+
+        // Act
+        var snapshot = await ReadAsync(bank);
+
+        // Assert
+        snapshot.ModbusProtocolVersion.Should().BeNull();
+        snapshot.RegistrationCode.Should().BeEmpty();
+        snapshot.SerialNumber.Should().Be(TestSnapshots.X1Serial);
+        snapshot.Battery.Capacity.Should().Be(77);
+    }
+
+    [Fact]
+    public async Task Given_A_Refused_Register_The_Outputs_Need_Should_Fail_The_Poll_And_Name_It()
+    {
+        // Arrange — the state of charge is not optional
+        var bank = new ModbusRegisterBank();
+        bank.RefusedInput.Add(InputRegisters.BatteryCapacity);
+
+        // Act
+        var act = () => BuildRepository(bank.Client).ReadSnapshotAsync(CancellationToken.None);
+
+        // Assert
+        (await act.Should().ThrowAsync<RegisterUnavailableException>()).WithMessage("*input register 0x001C*");
+    }
+
+    [Fact]
+    public async Task Given_A_Broken_Connection_Should_Fail_The_Poll_With_That_Error()
+    {
+        var bank = new ModbusRegisterBank { TransportFailure = new IOException("connection reset") };
+
+        var act = () => BuildRepository(bank.Client).ReadSnapshotAsync(CancellationToken.None);
+
+        await act.Should().ThrowAsync<IOException>();
+        bank.Requests.Should().HaveCount(1, "a dead connection is not probed register by register");
     }
 }

@@ -18,5 +18,7 @@ public record InverterSnapshot(
     FaultState Faults,
     // Raw register values, next to the enums above (which renumber them). 0 when not read.
     ushort UseModeCode = 0,
-    ushort LockStateCode = 0
+    ushort LockStateCode = 0,
+    // Which edition of the register map the firmware speaks; null when the inverter does not say.
+    ushort? ModbusProtocolVersion = null
 );

@@ -32,6 +32,9 @@ public sealed class Inverter : AggregateRoot
     /// <summary>The lock-state register as the inverter reports it (0 locked, 1 unlocked, 2 unlocked advanced).</summary>
     public ushort LockStateCode { get; private set; }
 
+    /// <summary>The edition of the register map the firmware speaks; null when the inverter does not say.</summary>
+    public ushort? ModbusProtocolVersion { get; private set; }
+
     /// <summary>The run-mode register as the inverter reports it (0 to 13); <see cref="Status"/> holds it plus 100.</summary>
     public int StatusCode => (int)Status - 100;
 
@@ -63,6 +66,7 @@ public sealed class Inverter : AggregateRoot
         Faults = snapshot.Faults;
         UseModeCode = snapshot.UseModeCode;
         LockStateCode = snapshot.LockStateCode;
+        ModbusProtocolVersion = snapshot.ModbusProtocolVersion;
 
         AddDomainEvent(new InverterDataRefreshed(this));
     }

@@ -16,6 +16,7 @@ internal class SolaxModbusClient : ISolaxModbusClient
     private readonly ILogger<SolaxModbusClient> _logger;
 
     public bool IsConnected => _modbusClient.IsConnected;
+    public int ConnectionCount { get; private set; }
 
     public SolaxModbusClient(ILogger<SolaxModbusClient> logger, IOptions<ModbusOptions> options)
     {
@@ -39,7 +40,10 @@ internal class SolaxModbusClient : ISolaxModbusClient
             _modbusClient.Connect(endPoint, ModbusEndianness.BigEndian);
 
             if (_modbusClient.IsConnected)
+            {
+                ConnectionCount++;
                 _logger.LogInformation("Connected to {Host} at port: {Port}", endPoint.Address, endPoint.Port);
+            }
             else
                 _logger.LogError("Something went wrong when trying to connect to {Host} at port: {Port}", endPoint.Address, endPoint.Port);
         }
@@ -49,6 +53,7 @@ internal class SolaxModbusClient : ISolaxModbusClient
     {
         await _semaphore.WaitAsync(cancellationToken);
         try { return await _modbusClient.ReadHoldingRegistersAsync(_options.UnitIdentifier, startingAddress, quantity, cancellationToken); }
+        catch (ModbusException ex) when (IsRangeRefusal(ex)) { throw new RegisterRangeRefusedException(startingAddress, quantity, ex); }
         finally { _semaphore.Release(); }
     }
 
@@ -56,8 +61,18 @@ internal class SolaxModbusClient : ISolaxModbusClient
     {
         await _semaphore.WaitAsync(cancellationToken);
         try { return await _modbusClient.ReadInputRegistersAsync(_options.UnitIdentifier, startingAddress, quantity, cancellationToken); }
+        catch (ModbusException ex) when (IsRangeRefusal(ex)) { throw new RegisterRangeRefusedException(startingAddress, quantity, ex); }
         finally { _semaphore.Release(); }
     }
+
+    /// <summary>
+    /// "Not this range", as opposed to "not now" (busy, gateway trouble): only the first kind is
+    /// worth remembering, the second is an ordinary failed poll.
+    /// </summary>
+    private static bool IsRangeRefusal(ModbusException exception) => exception.ExceptionCode
+        is ModbusExceptionCode.IllegalFunction
+        or ModbusExceptionCode.IllegalDataAddress
+        or ModbusExceptionCode.IllegalDataValue;
 
     public async Task WriteSingleRegisterAsync(ushort startingAddress, byte[] value, CancellationToken cancellationToken)
     {

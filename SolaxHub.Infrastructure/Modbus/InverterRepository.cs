@@ -1,4 +1,5 @@
-using System.Text;
+using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 using SolaxHub.Domain.Inverter;
 using SolaxHub.Infrastructure.Modbus.Client;
 using SolaxHub.Infrastructure.Modbus.Registers;
@@ -7,216 +8,247 @@ namespace SolaxHub.Infrastructure.Modbus;
 
 internal sealed class InverterRepository : IInverterRepository
 {
-    private readonly ISolaxModbusClient _client;
+    private const RegisterKind Input = RegisterKind.Input;
+    private const RegisterKind Holding = RegisterKind.Holding;
 
-    public InverterRepository(ISolaxModbusClient client)
+    // Every field one poll reads. The block reader turns them into a handful of requests.
+    private static readonly RegisterField[] HoldingFields =
+    [
+        new(Holding, HoldingRegisters.SeriesNumber, 7),
+        new(Holding, HoldingRegisters.ModbusProtocolVersion),
+        new(Holding, HoldingRegisters.RegistrationCodeLan, 5),
+    ];
+
+    private static readonly RegisterField[] InputFields =
+    [
+        new(Input, InputRegisters.GridVoltage),
+        new(Input, InputRegisters.GridCurrent),
+        new(Input, InputRegisters.GridPower),
+        new(Input, InputRegisters.PvVoltage1),
+        new(Input, InputRegisters.PvVoltage2),
+        new(Input, InputRegisters.PvCurrent1),
+        new(Input, InputRegisters.PvCurrent2),
+        new(Input, InputRegisters.GridFrequency),
+        new(Input, InputRegisters.InverterTemperature),
+        new(Input, InputRegisters.RunMode),
+        new(Input, InputRegisters.PowerDc1),
+        new(Input, InputRegisters.PowerDc2),
+        new(Input, InputRegisters.BatteryVoltage),
+        new(Input, InputRegisters.BatteryCurrent),
+        new(Input, InputRegisters.BatPowerCharge1),
+        new(Input, InputRegisters.BatteryCapacity),
+        new(Input, InputRegisters.OutputEnergyChargeTotal, 2),
+        new(Input, InputRegisters.BmsWarning),
+        new(Input, InputRegisters.OutputEnergyChargeToday),
+        new(Input, InputRegisters.InputEnergyChargeTotal, 2),
+        new(Input, InputRegisters.InputEnergyChargeToday),
+        new(Input, InputRegisters.InverterFault, 2),
+        new(Input, InputRegisters.ChargerFault),
+        new(Input, InputRegisters.ManagerFault),
+        new(Input, InputRegisters.FeedInPower, 2),
+        new(Input, InputRegisters.FeedInEnergy, 2),
+        new(Input, InputRegisters.ConsumeEnergyTotal, 2),
+        new(Input, InputRegisters.EpsVoltage),
+        new(Input, InputRegisters.EpsCurrent),
+        new(Input, InputRegisters.EpsPower),
+        new(Input, InputRegisters.EpsFrequency),
+        new(Input, InputRegisters.LockState),
+        new(Input, InputRegisters.BatteryTemperature),
+        new(Input, InputRegisters.SolarChargerUseMode),
+        new(Input, InputRegisters.SolarEnergyTotal, 2),
+        new(Input, InputRegisters.SolarEnergyToday),
+        new(Input, InputRegisters.RadiatorTemperature),
+        new(Input, InputRegisters.ModbusPowerControl),
+    ];
+
+    // Per-phase grid data exists on three-phase (X3) inverters only.
+    private static readonly RegisterField[] ThreePhaseInputFields =
+    [
+        .. InputFields,
+        new(Input, InputRegisters.GridCurrentR),
+        new(Input, InputRegisters.GridPowerR),
+        new(Input, InputRegisters.GridCurrentS),
+        new(Input, InputRegisters.GridPowerS),
+        new(Input, InputRegisters.GridCurrentT),
+        new(Input, InputRegisters.GridPowerT),
+    ];
+
+    private static readonly TimeSpan StatisticsInterval = TimeSpan.FromMinutes(5);
+
+    private readonly ISolaxModbusClient _client;
+    private readonly RegisterBlockReader _reader;
+    private readonly ILogger<InverterRepository> _logger;
+
+    private ushort? _protocolVersion;
+    private long _statisticsStarted = Stopwatch.GetTimestamp();
+    private long _statisticsRequests;
+    private int _polls;
+    private double _totalMilliseconds;
+    private double _slowestMilliseconds;
+
+    public InverterRepository(ISolaxModbusClient client, ILogger<InverterRepository> logger)
     {
         _client = client;
+        _logger = logger;
+        _reader = new RegisterBlockReader(client, logger);
     }
 
     public async Task<InverterSnapshot> ReadSnapshotAsync(CancellationToken cancellationToken)
     {
-        // Serial number — holding registers, 7 registers = 14 bytes ASCII
-        var snData = await _client.ReadHoldingRegistersAsync(HoldingRegisters.SeriesNumber, 7, cancellationToken);
-        string serialNumber = Encoding.ASCII.GetString(snData.ToArray());
+        var started = Stopwatch.GetTimestamp();
+        var image = new RegisterImage();
 
-        // Registration code — holding registers at InputRegisters.RegistrationCodeLan address
-        var rcData = await _client.ReadHoldingRegistersAsync(InputRegisters.RegistrationCodeLan, 5, cancellationToken);
-        string registrationCode = Encoding.ASCII.GetString(rcData.ToArray());
+        // Holding registers first: the serial number says whether the per-phase registers exist.
+        await _reader.ReadAsync(image, Holding, HoldingFields, cancellationToken);
+        string serialNumber = image.Ascii(Holding, HoldingRegisters.SeriesNumber, 7);
+        bool threePhase = IsThreePhaseSerial(serialNumber);
 
-        // Grid voltage (InverterVoltage) — U16 big-endian, register in 0.1 V; domain value in whole volts
-        var gvData = await _client.ReadInputRegistersAsync(InputRegisters.GridVoltage, 1, cancellationToken);
-        ushort inverterVoltage = (ushort)Math.Round(BitConverter.ToUInt16([gvData.Span[1], gvData.Span[0]]) / 10.0);
+        await _reader.ReadAsync(image, Input, threePhase ? ThreePhaseInputFields : InputFields, cancellationToken);
 
-        // Grid power (InverterPower)
-        var gpData = await _client.ReadInputRegistersAsync(InputRegisters.GridPower, 1, cancellationToken);
-        int inverterPower = BitConverter.ToInt16([gpData.Span[1], gpData.Span[0]]);
+        var snapshot = Decode(image, serialNumber, threePhase);
+        RecordPoll(Stopwatch.GetElapsedTime(started), snapshot.ModbusProtocolVersion);
+        return snapshot;
+    }
 
-        // PV voltage 1 (U16 big-endian, 0.1 V units)
-        var pvv1Data = await _client.ReadInputRegistersAsync(InputRegisters.PvVoltage1, 1, cancellationToken);
-        ushort pvVoltage1 = BitConverter.ToUInt16([pvv1Data.Span[1], pvv1Data.Span[0]]);
+    /// <summary>
+    /// Register values to domain values. A register today's outputs cannot do without throws when
+    /// the inverter did not deliver it (the poll fails, as it always did); the registration code
+    /// and the protocol version may be missing.
+    /// </summary>
+    private static InverterSnapshot Decode(RegisterImage image, string serialNumber, bool threePhase)
+    {
+        // Registration code: 5 registers of ASCII
+        string registrationCode = image.Has(Holding, HoldingRegisters.RegistrationCodeLan, 5)
+            ? image.Ascii(Holding, HoldingRegisters.RegistrationCodeLan, 5)
+            : string.Empty;
 
-        // PV current 1 (U16 big-endian, 0.1 A units)
-        var pvc1Data = await _client.ReadInputRegistersAsync(InputRegisters.PvCurrent1, 1, cancellationToken);
-        ushort pvCurrent1 = BitConverter.ToUInt16([pvc1Data.Span[1], pvc1Data.Span[0]]);
+        ushort? protocolVersion = image.Has(Holding, HoldingRegisters.ModbusProtocolVersion)
+            ? image.U16(Holding, HoldingRegisters.ModbusProtocolVersion)
+            : null;
 
-        // PV voltage 2 (U16 big-endian, 0.1 V units)
-        var pvv2Data = await _client.ReadInputRegistersAsync(InputRegisters.PvVoltage2, 1, cancellationToken);
-        ushort pvVoltage2 = BitConverter.ToUInt16([pvv2Data.Span[1], pvv2Data.Span[0]]);
+        // Grid voltage (InverterVoltage): register in 0.1 V; domain value in whole volts
+        ushort inverterVoltage = (ushort)Math.Round(image.U16(Input, InputRegisters.GridVoltage) / 10.0);
 
-        // PV current 2 (U16 big-endian, 0.1 A units)
-        var pvc2Data = await _client.ReadInputRegistersAsync(InputRegisters.PvCurrent2, 1, cancellationToken);
-        ushort pvCurrent2 = BitConverter.ToUInt16([pvc2Data.Span[1], pvc2Data.Span[0]]);
-
-        // Grid current (phase R / single phase)
-        var gcData = await _client.ReadInputRegistersAsync(InputRegisters.GridCurrent, 1, cancellationToken);
-        short gridCurrent = BitConverter.ToInt16([gcData.Span[1], gcData.Span[0]]);
-
-        // Grid frequency
-        var gfData = await _client.ReadInputRegistersAsync(InputRegisters.GridFrequency, 1, cancellationToken);
-        ushort gridFrequency = BitConverter.ToUInt16([gfData.Span[1], gfData.Span[0]]);
-
-        // Inverter temperature
-        var itData = await _client.ReadInputRegistersAsync(InputRegisters.InverterTemperature, 1, cancellationToken);
-        short inverterTemperature = BitConverter.ToInt16([itData.Span[1], itData.Span[0]]);
-
-        // Radiator temperature
-        var rtData = await _client.ReadInputRegistersAsync(InputRegisters.RadiatorTemperature, 1, cancellationToken);
-        short radiatorTemperature = BitConverter.ToInt16([rtData.Span[1], rtData.Span[0]]);
+        // Grid power (InverterPower), signed
+        int inverterPower = image.S16(Input, InputRegisters.GridPower);
 
         // Run mode (InverterStatus)
-        var rmData = await _client.ReadInputRegistersAsync(InputRegisters.RunMode, 1, cancellationToken);
-        ushort statusRaw = BitConverter.ToUInt16([rmData.Span[1], rmData.Span[0]]);
-        var status = (InverterStatus)(statusRaw + 100);
+        var status = (InverterStatus)(image.U16(Input, InputRegisters.RunMode) + 100);
 
-        // PV power 1
-        var pvp1Data = await _client.ReadInputRegistersAsync(InputRegisters.PowerDc1, 1, cancellationToken);
-        ushort pvPower1 = BitConverter.ToUInt16([pvp1Data.Span[1], pvp1Data.Span[0]]);
+        // Lock state and use mode: the raw register value next to the enum
+        ushort lockStateCode = image.U16(Input, InputRegisters.LockState);
+        ushort useModeCode = image.U16(Input, InputRegisters.SolarChargerUseMode);
 
-        // PV power 2
-        var pvp2Data = await _client.ReadInputRegistersAsync(InputRegisters.PowerDc2, 1, cancellationToken);
-        ushort pvPower2 = BitConverter.ToUInt16([pvp2Data.Span[1], pvp2Data.Span[0]]);
+        var battery = new BatteryState(
+            Power: image.S16(Input, InputRegisters.BatPowerCharge1),
+            Capacity: (byte)image.U16(Input, InputRegisters.BatteryCapacity),
+            // Energy counters: 0.1 kWh steps; the totals are U32
+            OutputToday: Math.Round(image.U16(Input, InputRegisters.OutputEnergyChargeToday) * 0.1, 2),
+            InputToday: Math.Round(image.U16(Input, InputRegisters.InputEnergyChargeToday) * 0.1, 2),
+            OutputTotal: Math.Round(image.U32(Input, InputRegisters.OutputEnergyChargeTotal) * 0.1, 2),
+            InputTotal: Math.Round(image.U32(Input, InputRegisters.InputEnergyChargeTotal) * 0.1, 2),
+            Voltage: image.S16(Input, InputRegisters.BatteryVoltage),
+            Current: image.S16(Input, InputRegisters.BatteryCurrent),
+            Temperature: image.U16(Input, InputRegisters.BatteryTemperature));
 
-        // Battery voltage
-        var bvData = await _client.ReadInputRegistersAsync(InputRegisters.BatteryVoltage, 1, cancellationToken);
-        short batteryVoltage = BitConverter.ToInt16([bvData.Span[1], bvData.Span[0]]);
+        var solar = new SolarState(
+            Voltage1: image.U16(Input, InputRegisters.PvVoltage1),
+            Current1: image.U16(Input, InputRegisters.PvCurrent1),
+            Power1: image.U16(Input, InputRegisters.PowerDc1),
+            EnergyToday: Math.Round(image.U16(Input, InputRegisters.SolarEnergyToday) * 0.1, 2),
+            EnergyTotal: Math.Round(image.U32(Input, InputRegisters.SolarEnergyTotal) * 0.1, 2),
+            Voltage2: image.U16(Input, InputRegisters.PvVoltage2),
+            Current2: image.U16(Input, InputRegisters.PvCurrent2),
+            Power2: image.U16(Input, InputRegisters.PowerDc2));
 
-        // Battery current
-        var bcurData = await _client.ReadInputRegistersAsync(InputRegisters.BatteryCurrent, 1, cancellationToken);
-        short batteryCurrent = BitConverter.ToInt16([bcurData.Span[1], bcurData.Span[0]]);
-
-        // Battery power
-        var bpData = await _client.ReadInputRegistersAsync(InputRegisters.BatPowerCharge1, 1, cancellationToken);
-        int batteryPower = BitConverter.ToInt16([bpData.Span[1], bpData.Span[0]]);
-
-        // Battery capacity
-        var bcData = await _client.ReadInputRegistersAsync(InputRegisters.BatteryCapacity, 1, cancellationToken);
-        byte batteryCapacity = (byte)BitConverter.ToUInt16([bcData.Span[1], bcData.Span[0]]);
-
-        // Battery output (discharge) energy total (2 registers, U32 swapped word order, scaled ×0.1)
-        var botData = await _client.ReadInputRegistersAsync(InputRegisters.OutputEnergyChargeTotal, 2, cancellationToken);
-        uint batteryOutputTotalRaw = BitConverter.ToUInt32([botData.Span[1], botData.Span[0], botData.Span[3], botData.Span[2]]);
-        double batteryOutputTotal = Math.Round(batteryOutputTotalRaw * 0.1, 2);
-
-        // Battery output energy today
-        var bodData = await _client.ReadInputRegistersAsync(InputRegisters.OutputEnergyChargeToday, 1, cancellationToken);
-        double batteryOutputToday = Math.Round(BitConverter.ToUInt16([bodData.Span[1], bodData.Span[0]]) * 0.1, 2);
-
-        // Battery input (charge) energy total (2 registers, U32 swapped word order, scaled ×0.1)
-        var bitData = await _client.ReadInputRegistersAsync(InputRegisters.InputEnergyChargeTotal, 2, cancellationToken);
-        uint batteryInputTotalRaw = BitConverter.ToUInt32([bitData.Span[1], bitData.Span[0], bitData.Span[3], bitData.Span[2]]);
-        double batteryInputTotal = Math.Round(batteryInputTotalRaw * 0.1, 2);
-
-        // Battery input energy today
-        var bidData = await _client.ReadInputRegistersAsync(InputRegisters.InputEnergyChargeToday, 1, cancellationToken);
-        double batteryInputToday = Math.Round(BitConverter.ToUInt16([bidData.Span[1], bidData.Span[0]]) * 0.1, 2);
-
-        // Feed-in power (2 registers, signed 32-bit, swapped word order: R0=low word, R1=high word)
-        var fipData = await _client.ReadInputRegistersAsync(InputRegisters.FeedInPower, 2, cancellationToken);
-        int feedInPower = BitConverter.ToInt32([fipData.Span[1], fipData.Span[0], fipData.Span[3], fipData.Span[2]]);
-
-        // Feed-in energy (2 registers, U32 swapped word order, scaled ×0.01)
-        var fieData = await _client.ReadInputRegistersAsync(InputRegisters.FeedInEnergy, 2, cancellationToken);
-        uint feedInEnergyRaw = (uint)BitConverter.ToInt32([fieData.Span[1], fieData.Span[0], fieData.Span[3], fieData.Span[2]]);
-        double feedInEnergy = Math.Round(feedInEnergyRaw * 0.01, 2);
-
-        // Consume energy total (2 registers, U32 swapped word order, scaled ×0.01)
-        var ceData = await _client.ReadInputRegistersAsync(InputRegisters.ConsumeEnergyTotal, 2, cancellationToken);
-        uint consumeEnergyRaw = (uint)BitConverter.ToInt32([ceData.Span[1], ceData.Span[0], ceData.Span[3], ceData.Span[2]]);
-        double consumeEnergy = Math.Round(consumeEnergyRaw * 0.01, 2);
-
-        // Lock state
-        var lsData = await _client.ReadInputRegistersAsync(InputRegisters.LockState, 1, cancellationToken);
-        ushort lockStateCode = BitConverter.ToUInt16([lsData.Span[1], lsData.Span[0]]);
-        var lockState = lockStateCode.ToLockState();
-
-        // Solar charger use mode
-        var umData = await _client.ReadInputRegistersAsync(InputRegisters.SolarChargerUseMode, 1, cancellationToken);
-        ushort useModeCode = BitConverter.ToUInt16([umData.Span[1], umData.Span[0]]);
-        var useMode = useModeCode.ToInverterUseMode();
-
-        // Solar energy total (2 registers, U32 swapped word order, scaled ×0.1)
-        var setData = await _client.ReadInputRegistersAsync(InputRegisters.SolarEnergyTotal, 2, cancellationToken);
-        uint solarEnergyTotalRaw = (uint)BitConverter.ToInt32([setData.Span[1], setData.Span[0], setData.Span[3], setData.Span[2]]);
-        double solarEnergyTotal = Math.Round(solarEnergyTotalRaw * 0.1, 2);
-
-        // Solar energy today (U16 big-endian, scaled ×0.1)
-        var sedData = await _client.ReadInputRegistersAsync(InputRegisters.SolarEnergyToday, 1, cancellationToken);
-        double solarEnergyToday = Math.Round(BitConverter.ToUInt16([sedData.Span[1], sedData.Span[0]]) * 0.1, 2);
-
-        // Modbus power control mode
-        var pcData = await _client.ReadInputRegistersAsync(InputRegisters.ModbusPowerControl, 1, cancellationToken);
-        var powerControlMode = (PowerControlMode)BitConverter.ToUInt16([pcData.Span[1], pcData.Span[0]]);
-
-        // Battery temperature (U16, scaled ×0.1)
-        var btData = await _client.ReadInputRegistersAsync(InputRegisters.BatteryTemperature, 1, cancellationToken);
-        ushort batteryTemperature = BitConverter.ToUInt16([btData.Span[1], btData.Span[0]]);
+        var grid = new GridState(
+            // Signed 32-bit: positive = export
+            FeedInPower: image.S32(Input, InputRegisters.FeedInPower),
+            // The two grid counters count in 0.01 kWh
+            FeedInEnergy: Math.Round(image.U32(Input, InputRegisters.FeedInEnergy) * 0.01, 2),
+            ConsumeEnergy: Math.Round(image.U32(Input, InputRegisters.ConsumeEnergyTotal) * 0.01, 2),
+            Frequency: image.U16(Input, InputRegisters.GridFrequency),
+            Current: image.S16(Input, InputRegisters.GridCurrent),
+            PhaseR: threePhase ? Phase(image, InputRegisters.GridCurrentR, InputRegisters.GridPowerR) : null,
+            PhaseS: threePhase ? Phase(image, InputRegisters.GridCurrentS, InputRegisters.GridPowerS) : null,
+            PhaseT: threePhase ? Phase(image, InputRegisters.GridCurrentT, InputRegisters.GridPowerT) : null);
 
         // EPS (off-grid / backup) output
-        var epsvData = await _client.ReadInputRegistersAsync(InputRegisters.EpsVoltage, 1, cancellationToken);
-        ushort epsVoltage = BitConverter.ToUInt16([epsvData.Span[1], epsvData.Span[0]]);
-        var epscData = await _client.ReadInputRegistersAsync(InputRegisters.EpsCurrent, 1, cancellationToken);
-        ushort epsCurrent = BitConverter.ToUInt16([epscData.Span[1], epscData.Span[0]]);
-        var epspData = await _client.ReadInputRegistersAsync(InputRegisters.EpsPower, 1, cancellationToken);
-        ushort epsPower = BitConverter.ToUInt16([epspData.Span[1], epspData.Span[0]]);
-        var epsfData = await _client.ReadInputRegistersAsync(InputRegisters.EpsFrequency, 1, cancellationToken);
-        ushort epsFrequency = BitConverter.ToUInt16([epsfData.Span[1], epsfData.Span[0]]);
-        var eps = new EpsState(epsVoltage, epsCurrent, epsPower, epsFrequency);
+        var eps = new EpsState(
+            image.U16(Input, InputRegisters.EpsVoltage),
+            image.U16(Input, InputRegisters.EpsCurrent),
+            image.U16(Input, InputRegisters.EpsPower),
+            image.U16(Input, InputRegisters.EpsFrequency));
 
-        // Fault / warning codes (inverter fault is U32 with swapped word order; the rest are U16)
-        var ifData = await _client.ReadInputRegistersAsync(InputRegisters.InverterFault, 2, cancellationToken);
-        uint inverterFault = (uint)BitConverter.ToInt32([ifData.Span[1], ifData.Span[0], ifData.Span[3], ifData.Span[2]]);
-        var cfData = await _client.ReadInputRegistersAsync(InputRegisters.ChargerFault, 1, cancellationToken);
-        ushort chargerFault = BitConverter.ToUInt16([cfData.Span[1], cfData.Span[0]]);
-        var mfData = await _client.ReadInputRegistersAsync(InputRegisters.ManagerFault, 1, cancellationToken);
-        ushort managerFault = BitConverter.ToUInt16([mfData.Span[1], mfData.Span[0]]);
-        var bwData = await _client.ReadInputRegistersAsync(InputRegisters.BmsWarning, 1, cancellationToken);
-        ushort bmsWarning = BitConverter.ToUInt16([bwData.Span[1], bwData.Span[0]]);
-        var faults = new FaultState(inverterFault, chargerFault, managerFault, bmsWarning);
-
-        // Per-phase grid data — three-phase (X3) inverters only.
-        GridPhase? phaseR = null, phaseS = null, phaseT = null;
-        if (IsThreePhaseSerial(serialNumber))
-        {
-            phaseR = await ReadGridPhaseAsync(InputRegisters.GridCurrentR, InputRegisters.GridPowerR, cancellationToken);
-            phaseS = await ReadGridPhaseAsync(InputRegisters.GridCurrentS, InputRegisters.GridPowerS, cancellationToken);
-            phaseT = await ReadGridPhaseAsync(InputRegisters.GridCurrentT, InputRegisters.GridPowerT, cancellationToken);
-        }
+        // Fault / warning codes (the inverter fault is U32; the rest are U16)
+        var faults = new FaultState(
+            image.U32(Input, InputRegisters.InverterFault),
+            image.U16(Input, InputRegisters.ChargerFault),
+            image.U16(Input, InputRegisters.ManagerFault),
+            image.U16(Input, InputRegisters.BmsWarning));
 
         return new InverterSnapshot(
             SerialNumber: serialNumber,
             Status: status,
-            UseMode: useMode,
-            LockState: lockState,
-            PowerControlMode: powerControlMode,
-            Battery: new BatteryState(batteryPower, batteryCapacity, batteryOutputToday, batteryInputToday, batteryOutputTotal, batteryInputTotal,
-                batteryVoltage, batteryCurrent, batteryTemperature),
-            Solar: new SolarState(pvVoltage1, pvCurrent1, pvPower1, solarEnergyToday, solarEnergyTotal, pvVoltage2, pvCurrent2, pvPower2),
-            Grid: new GridState(feedInPower, feedInEnergy, consumeEnergy, gridFrequency, gridCurrent, phaseR, phaseS, phaseT),
+            UseMode: useModeCode.ToInverterUseMode(),
+            LockState: lockStateCode.ToLockState(),
+            PowerControlMode: (PowerControlMode)image.U16(Input, InputRegisters.ModbusPowerControl),
+            Battery: battery,
+            Solar: solar,
+            Grid: grid,
             InverterPower: inverterPower,
             InverterVoltage: inverterVoltage,
             RegistrationCode: registrationCode,
-            InverterTemperature: inverterTemperature,
-            RadiatorTemperature: radiatorTemperature,
+            InverterTemperature: image.S16(Input, InputRegisters.InverterTemperature),
+            RadiatorTemperature: image.S16(Input, InputRegisters.RadiatorTemperature),
             Eps: eps,
             Faults: faults,
             UseModeCode: useModeCode,
-            LockStateCode: lockStateCode
+            LockStateCode: lockStateCode,
+            ModbusProtocolVersion: protocolVersion
         );
     }
 
-    /// <summary>Reads a single grid phase (current + power) for three-phase inverters.</summary>
-    private async Task<GridPhase> ReadGridPhaseAsync(ushort currentRegister, ushort powerRegister, CancellationToken cancellationToken)
-    {
-        var cData = await _client.ReadInputRegistersAsync(currentRegister, 1, cancellationToken);
-        short current = BitConverter.ToInt16([cData.Span[1], cData.Span[0]]);
-        var pData = await _client.ReadInputRegistersAsync(powerRegister, 1, cancellationToken);
-        int power = BitConverter.ToInt16([pData.Span[1], pData.Span[0]]);
-        return new GridPhase(current, power);
-    }
+    /// <summary>One grid phase (current + power) of a three-phase inverter.</summary>
+    private static GridPhase Phase(RegisterImage image, ushort currentRegister, ushort powerRegister)
+        => new(image.S16(Input, currentRegister), image.S16(Input, powerRegister));
 
     /// <summary>Three-phase (X3) inverters have serial prefix "H34"; single-phase (X1) use "H4x"/"H1x".</summary>
     private static bool IsThreePhaseSerial(string serialNumber) => serialNumber.StartsWith("H34");
+
+    /// <summary>
+    /// Says once which protocol version the inverter speaks, and every few minutes how long a poll
+    /// takes and how many requests it needs: the two numbers that show whether one poll per second
+    /// is within reach.
+    /// </summary>
+    private void RecordPoll(TimeSpan duration, ushort? protocolVersion)
+    {
+        if (protocolVersion != _protocolVersion)
+        {
+            _protocolVersion = protocolVersion;
+            _logger.LogInformation("The inverter reports Modbus protocol version {ProtocolVersion}",
+                protocolVersion?.ToString() ?? "unknown");
+        }
+
+        _polls++;
+        _totalMilliseconds += duration.TotalMilliseconds;
+        _slowestMilliseconds = Math.Max(_slowestMilliseconds, duration.TotalMilliseconds);
+        _logger.LogDebug("Poll took {Duration:F0} ms", duration.TotalMilliseconds);
+
+        if (Stopwatch.GetElapsedTime(_statisticsStarted) < StatisticsInterval)
+            return;
+
+        var requests = _reader.RequestCount - _statisticsRequests;
+        _logger.LogInformation(
+            "{Polls} polls: {Requests:F1} requests each, {Average:F0} ms on average, slowest {Slowest:F0} ms",
+            _polls, (double)requests / _polls, _totalMilliseconds / _polls, _slowestMilliseconds);
+
+        _statisticsStarted = Stopwatch.GetTimestamp();
+        _statisticsRequests = _reader.RequestCount;
+        _polls = 0;
+        _totalMilliseconds = 0;
+        _slowestMilliseconds = 0;
+    }
 
     public async Task SetLockStateAsync(LockState state, CancellationToken cancellationToken)
     {
