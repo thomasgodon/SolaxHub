@@ -33,7 +33,6 @@ internal sealed record MqttEntity(
     public string? Unit { get; init; }
     public string? DeviceClass { get; init; }
     public string? StateClass { get; init; }
-    public bool EnabledByDefault { get; init; } = true;
 
     /// <summary>A technical value: <c>entity_category: diagnostic</c>.</summary>
     public bool Diagnostic { get; init; }

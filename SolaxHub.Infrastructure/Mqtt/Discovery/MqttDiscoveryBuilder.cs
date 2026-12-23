@@ -132,8 +132,7 @@ internal sealed class MqttDiscoveryBuilder
             ? $"{{{{ 'ON' if value_json.{entity.Key} else 'OFF' }}}}"
             : $"{{{{ value_json.{entity.Key} }}}}");
 
-        if (entity.EnabledByDefault is false)
-            writer.WriteBoolean("enabled_by_default", false);
+        // Every entity is enabled: "enabled_by_default" is never sent.
         if (entity.Diagnostic)
             writer.WriteString("entity_category", "diagnostic");
 

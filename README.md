@@ -191,7 +191,7 @@ The state is published when it differs from the last one sent, at most once per 
 
 `<TopicPrefix>/inverter/state` is one flat JSON object. Keys are `snake_case`; numbers are JSON numbers; a value the hub does not know is `null`, never `0`. An enumeration is published twice: as text in `<name>` (for example `"self_use"`) and as the inverter's own register value in `<name>_code`. A key is only there when the installation has it ("When").
 
-In Home Assistant every key is one entity. The first table is enabled by default; the second is disabled by default and can be enabled per entity.
+In Home Assistant every key is one entity, and every entity is enabled. The technical ones (temperatures, lock state, fault flag and codes, every `_code`) are marked as diagnostic, so Home Assistant lists them under "Diagnostic" on the device page.
 
 <!-- mqtt-keys:start -->
 
@@ -217,9 +217,6 @@ In Home Assistant every key is one entity. The first table is enabled by default
 | `power_control_mode` | text | remote control mode, read back from the inverter; values below. Command | recognised model |
 | `power_control_power_target` | W | the power target the hub holds; `null` until one is sent after a hub start. Command | recognised model |
 | `use_mode` | text | use mode, read back from the inverter; values below. Command | recognised model |
-
-| Key | Unit | Meaning | When |
-|---|---|---|---|
 | `pv_voltage1` | V | PV string 1 voltage | always |
 | `pv_voltage2` | V | PV string 2 voltage | two PV strings |
 | `pv_current1` | A | PV string 1 current | always |
@@ -382,7 +379,7 @@ With `DiscoveryEnabled` (the default) Home Assistant creates one device, "Solax 
 - The device id is `<TopicPrefix>_inverter` and every `unique_id` is `<TopicPrefix>_inverter_<key>`. They contain no serial number, so replacing the inverter keeps the entities. Two inverters: run two instances with two prefixes.
 - The hub sets no entity ids; Home Assistant derives them from the device and entity names, and you are free to rename them.
 - Only values the installation has are announced (`InverterOptions`, and the model read from the serial number). On a model the hub does not recognise, the measurements are announced but no controls.
-- The main entities are enabled; the rest are disabled by default and can be enabled in Home Assistant.
+- Every entity is announced enabled. Up to version 1.5.0 only the main ones were; Home Assistant keeps an entity it already registered as disabled that way, so after an upgrade those have to be enabled once on the device page.
 
 ### Connection
 
@@ -399,7 +396,7 @@ Home Assistant shows every entity of the device as `unavailable` unless both `<T
 | all entities `unavailable` | the hub is stopped, crashed or cut off from the broker (`status` = `offline`, set by the broker through the last will); or the inverter has not answered for 10 s (`availability` = `offline`): inverter off, Modbus connection lost, wrong host |
 | all entities `unavailable` right after the broker restarted | the broker lost its retained messages; the hub publishes them again when it reconnects |
 | one entity `unknown` | its value is `null`: no power target sent yet, no backup output, a mode without a text |
-| an entity is missing | it is disabled by default (enable it in Home Assistant), or the installation does not have it (`InverterOptions`, model) |
+| an entity is missing | the installation does not have it (`InverterOptions`, model), or it was registered as disabled by version 1.5.0 or older (enable it in Home Assistant) |
 | the device does not appear | `DiscoveryEnabled` is off, the `DiscoveryPrefix` differs from Home Assistant's, the hub's user may not publish there, or the inverter has not been read yet (discovery waits for the first reading) |
 
 While the inverter is offline the hub publishes no state and rejects commands. The last state stays on the broker, retained.

@@ -102,7 +102,7 @@ public class MqttDiscoveryBuilderTests
             """);
 
     [Fact]
-    public void Given_The_Lock_State_Then_It_Is_A_Disabled_Diagnostic_Enum_Sensor()
+    public void Given_The_Lock_State_Then_It_Is_A_Diagnostic_Enum_Sensor()
         => ShouldBeJson(Components(Build())["lock_state"], """
             {
               "p": "sensor",
@@ -111,7 +111,6 @@ public class MqttDiscoveryBuilderTests
               "device_class": "enum",
               "options": ["locked", "unlocked", "unlocked_advanced"],
               "value_template": "{{ value_json.lock_state }}",
-              "enabled_by_default": false,
               "entity_category": "diagnostic"
             }
             """);
@@ -162,7 +161,7 @@ public class MqttDiscoveryBuilderTests
             """);
 
     [Fact]
-    public void Given_A_Diagnostic_Measurement_Then_It_Is_Disabled_And_Diagnostic()
+    public void Given_A_Diagnostic_Measurement_Then_It_Is_Marked_Diagnostic()
         => ShouldBeJson(Components(Build())["battery_temperature"], """
             {
               "p": "sensor",
@@ -172,13 +171,12 @@ public class MqttDiscoveryBuilderTests
               "device_class": "temperature",
               "state_class": "measurement",
               "value_template": "{{ value_json.battery_temperature }}",
-              "enabled_by_default": false,
               "entity_category": "diagnostic"
             }
             """);
 
     [Fact]
-    public void Given_A_Secondary_Measurement_Then_It_Is_Disabled_But_Not_Diagnostic()
+    public void Given_A_Secondary_Measurement_Then_It_Is_A_Plain_Sensor_Not_Diagnostic()
         => ShouldBeJson(Components(Build())["pv_voltage1"], """
             {
               "p": "sensor",
@@ -187,20 +185,18 @@ public class MqttDiscoveryBuilderTests
               "unit_of_measurement": "V",
               "device_class": "voltage",
               "state_class": "measurement",
-              "value_template": "{{ value_json.pv_voltage1 }}",
-              "enabled_by_default": false
+              "value_template": "{{ value_json.pv_voltage1 }}"
             }
             """);
 
     [Fact]
-    public void Given_A_Raw_Code_Then_It_Is_A_Disabled_Diagnostic_Sensor_Without_Unit()
+    public void Given_A_Raw_Code_Then_It_Is_A_Diagnostic_Sensor_Without_Unit()
         => ShouldBeJson(Components(Build())["use_mode_code"], """
             {
               "p": "sensor",
               "unique_id": "solaxhub_inverter_use_mode_code",
               "name": "Use mode code",
               "value_template": "{{ value_json.use_mode_code }}",
-              "enabled_by_default": false,
               "entity_category": "diagnostic"
             }
             """);
@@ -214,7 +210,6 @@ public class MqttDiscoveryBuilderTests
               "name": "Fault",
               "device_class": "problem",
               "value_template": "{{ 'ON' if value_json.has_fault else 'OFF' }}",
-              "enabled_by_default": false,
               "entity_category": "diagnostic"
             }
             """);
@@ -282,7 +277,7 @@ public class MqttDiscoveryBuilderTests
     }
 
     [Fact]
-    public void Given_A_Code_Sensor_Then_It_Is_Always_Diagnostic_And_Disabled()
+    public void Given_A_Code_Sensor_Then_It_Is_Always_Diagnostic()
     {
         // Act
         var codes = Components(Build()).Where(c => c.Key.EndsWith("_code")).ToList();
@@ -290,10 +285,20 @@ public class MqttDiscoveryBuilderTests
         // Assert
         codes.Should().HaveCount(8);
         codes.Should().AllSatisfy(c =>
-        {
-            c.Value!["entity_category"]!.GetValue<string>().Should().Be("diagnostic");
-            c.Value!["enabled_by_default"]!.GetValue<bool>().Should().BeFalse();
-        });
+            c.Value!["entity_category"]!.GetValue<string>().Should().Be("diagnostic"));
+    }
+
+    [Theory]
+    [MemberData(nameof(CapabilityCases))]
+    public void Given_Any_Installation_Then_Every_Entity_Is_Announced_Enabled(
+        string scenario, bool battery, bool secondString, bool threePhase, bool control)
+    {
+        // Act
+        var discovery = Build(new MqttCapabilities(battery, secondString, threePhase, control));
+
+        // Assert — Home Assistant enables an entity unless the message says otherwise
+        Components(discovery).Count.Should().BePositive(scenario);
+        discovery.ToJsonString().Should().NotContain("enabled_by_default", scenario);
     }
 
     [Fact]

@@ -23,7 +23,8 @@ internal static class MqttEntityCatalog
 
     public static IReadOnlyList<MqttEntity> Entities { get; } =
     [
-        // ---- Enabled by default -------------------------------------------------------------
+        // Every entity is announced enabled; the technical ones are marked diagnostic.
+        // ---- Main values --------------------------------------------------------------------
         Power("pv_power", "PV power", MqttCondition.Always, c => c.Inverter.Solar.TotalPower()),
         Power("pv_power1", "PV 1 power", MqttCondition.Always, c => c.Inverter.Solar.Power1),
         Power("pv_power2", "PV 2 power", MqttCondition.SecondPvString, c => c.Inverter.Solar.Power2),
@@ -63,28 +64,28 @@ internal static class MqttEntityCatalog
             Enumeration = MqttEnumerations.UseMode
         },
 
-        // ---- Disabled by default ------------------------------------------------------------
+        // ---- Detail and diagnostics ---------------------------------------------------------
         Sensor("pv_voltage1", "PV 1 voltage", "V", "voltage", Measurement, MqttCondition.Always,
-            c => c.Inverter.Solar.Voltage1Volts(), enabled: false),
+            c => c.Inverter.Solar.Voltage1Volts()),
         Sensor("pv_voltage2", "PV 2 voltage", "V", "voltage", Measurement, MqttCondition.SecondPvString,
-            c => c.Inverter.Solar.Voltage2Volts(), enabled: false),
+            c => c.Inverter.Solar.Voltage2Volts()),
         Sensor("pv_current1", "PV 1 current", "A", "current", Measurement, MqttCondition.Always,
-            c => c.Inverter.Solar.Current1Amps(), enabled: false),
+            c => c.Inverter.Solar.Current1Amps()),
         Sensor("pv_current2", "PV 2 current", "A", "current", Measurement, MqttCondition.SecondPvString,
-            c => c.Inverter.Solar.Current2Amps(), enabled: false),
+            c => c.Inverter.Solar.Current2Amps()),
         Sensor("battery_voltage", "Battery voltage", "V", "voltage", Measurement, MqttCondition.Battery,
-            c => c.Inverter.Battery.VoltageVolts(), enabled: false),
+            c => c.Inverter.Battery.VoltageVolts()),
         // Same sign as battery_power.
         Sensor("battery_current", "Battery current", "A", "current", Measurement, MqttCondition.Battery,
-            c => c.Inverter.Battery.CurrentAmps(), enabled: false),
+            c => c.Inverter.Battery.CurrentAmps()),
         Sensor("battery_temperature", "Battery temperature", "°C", "temperature", Measurement, MqttCondition.Battery,
-            c => c.Inverter.Battery.TemperatureCelsius(), enabled: false, diagnostic: true),
+            c => c.Inverter.Battery.TemperatureCelsius(), diagnostic: true),
         Sensor("grid_voltage", "Grid voltage", "V", "voltage", Measurement, MqttCondition.SinglePhase,
-            c => c.Inverter.InverterVoltage, enabled: false),
+            c => c.Inverter.InverterVoltage),
         Sensor("grid_current", "Grid current", "A", "current", Measurement, MqttCondition.SinglePhase,
-            c => c.Inverter.Grid.CurrentAmps(), enabled: false),
+            c => c.Inverter.Grid.CurrentAmps()),
         Sensor("grid_frequency", "Grid frequency", "Hz", "frequency", Measurement, MqttCondition.Always,
-            c => c.Inverter.Grid.FrequencyHertz(), enabled: false),
+            c => c.Inverter.Grid.FrequencyHertz()),
         PhaseCurrent("grid_current_l1", "Grid current L1", c => c.Inverter.Grid.PhaseR),
         PhaseCurrent("grid_current_l2", "Grid current L2", c => c.Inverter.Grid.PhaseS),
         PhaseCurrent("grid_current_l3", "Grid current L3", c => c.Inverter.Grid.PhaseT),
@@ -93,23 +94,22 @@ internal static class MqttEntityCatalog
         PhasePower("grid_power_l3", "Grid power L3", c => c.Inverter.Grid.PhaseT),
         // The four EPS values are null while the inverter reports no backup output.
         Sensor("eps_voltage", "EPS voltage", "V", "voltage", Measurement, MqttCondition.Always,
-            c => Eps(c, e => e.VoltageVolts()), enabled: false),
+            c => Eps(c, e => e.VoltageVolts())),
         Sensor("eps_current", "EPS current", "A", "current", Measurement, MqttCondition.Always,
-            c => Eps(c, e => e.CurrentAmps()), enabled: false),
+            c => Eps(c, e => e.CurrentAmps())),
         Sensor("eps_power", "EPS power", "VA", "apparent_power", Measurement, MqttCondition.Always,
-            c => Eps(c, e => e.Power), enabled: false),
+            c => Eps(c, e => e.Power)),
         Sensor("eps_frequency", "EPS frequency", "Hz", "frequency", Measurement, MqttCondition.Always,
-            c => Eps(c, e => e.FrequencyHertz()), enabled: false),
+            c => Eps(c, e => e.FrequencyHertz())),
         Sensor("inverter_temperature", "Inverter temperature", "°C", "temperature", Measurement, MqttCondition.Always,
-            c => c.Inverter.InverterTemperature, enabled: false, diagnostic: true),
+            c => c.Inverter.InverterTemperature, diagnostic: true),
         Sensor("radiator_temperature", "Radiator temperature", "°C", "temperature", Measurement, MqttCondition.Always,
-            c => c.Inverter.RadiatorTemperature, enabled: false, diagnostic: true),
+            c => c.Inverter.RadiatorTemperature, diagnostic: true),
         EnumSensor("lock_state", "Lock state", MqttEnumerations.LockState, c => c.Inverter.LockStateCode,
-            enabled: false, diagnostic: true),
+            diagnostic: true),
         new MqttEntity("has_fault", MqttPlatform.BinarySensor, "Fault", MqttCondition.Always, c => c.Inverter.Faults.HasFault)
         {
             DeviceClass = "problem",
-            EnabledByDefault = false,
             Diagnostic = true
         },
         Code("inverter_fault_code", "Inverter fault code", MqttCondition.Always, c => c.Inverter.Faults.InverterFault),
@@ -133,13 +133,12 @@ internal static class MqttEntityCatalog
 
     private static MqttEntity Sensor(
         string key, string name, string unit, string deviceClass, string stateClass, MqttCondition condition,
-        Func<MqttStateContext, object?> value, bool enabled = true, bool diagnostic = false)
+        Func<MqttStateContext, object?> value, bool diagnostic = false)
         => new(key, MqttPlatform.Sensor, name, condition, value)
         {
             Unit = unit,
             DeviceClass = deviceClass,
             StateClass = stateClass,
-            EnabledByDefault = enabled,
             Diagnostic = diagnostic
         };
 
@@ -153,29 +152,27 @@ internal static class MqttEntityCatalog
 
     private static MqttEntity PhaseCurrent(string key, string name, Func<MqttStateContext, GridPhase?> phase)
         => Sensor(key, name, "A", "current", Measurement, MqttCondition.ThreePhase,
-            c => phase(c) is { } p ? p.CurrentAmps() : null, enabled: false);
+            c => phase(c) is { } p ? p.CurrentAmps() : null);
 
     private static MqttEntity PhasePower(string key, string name, Func<MqttStateContext, GridPhase?> phase)
         => Sensor(key, name, "W", "power", Measurement, MqttCondition.ThreePhase,
-            c => phase(c) is { } p ? p.Power : null, enabled: false);
+            c => phase(c) is { } p ? p.Power : null);
 
     /// <summary>An enumeration as text; a register value without a text gives null.</summary>
     private static MqttEntity EnumSensor(
         string key, string name, MqttEnumeration enumeration, Func<MqttStateContext, int> code,
-        bool enabled = true, bool diagnostic = false)
+        bool diagnostic = false)
         => new(key, MqttPlatform.Sensor, name, MqttCondition.Always, c => enumeration.TextOf(code(c)))
         {
             DeviceClass = "enum",
             Enumeration = enumeration,
-            EnabledByDefault = enabled,
             Diagnostic = diagnostic
         };
 
-    /// <summary>A raw integer from the inverter: diagnostic, disabled by default, no unit.</summary>
+    /// <summary>A raw integer from the inverter: diagnostic, no unit.</summary>
     private static MqttEntity Code(string key, string name, MqttCondition condition, Func<MqttStateContext, object?> value)
         => new(key, MqttPlatform.Sensor, name, condition, value)
         {
-            EnabledByDefault = false,
             Diagnostic = true
         };
 
